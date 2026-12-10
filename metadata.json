@@ -1,0 +1,6 @@
+{
+  "name": "PVE Studio — UE5 Procedural Vegetation & XR Authoring",
+  "description": "Node-based Procedural Vegetation Editor (PVE) tree studio for Unreal Engine 5.7 Nanite Foliage, featuring Quixel Megaplants presets, WebXR spatial inspection, custom .pve export, and a complete UE5 C++ Importer Plugin.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}
