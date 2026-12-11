@@ -1,35 +1,62 @@
 import type {
-  BarkStyle,
-  CarveMode,
-  CarveNodeParams,
-  FoliageDistributionMethod,
-  FoliageDistributorNodeParams,
   FoliagePaletteNodeParams,
-  GrafterNodeParams,
-  GravityNodeParams,
-  GrowerNodeParams,
+  FoliagePaletteSlot,
   LeafShape,
-  MeshBuilderNodeParams,
-  OutputNodeParams,
-  PhyllotaxyMode,
-  PresetNodeParams,
   PVEGeneratedTree,
   PVEGraph,
   PVENode,
-  ScaleNodeParams,
+  PVENodeInspectionData,
   StudioLightingMood,
-  TwistNodeParams,
+  Vec3,
   ViewportRenderMode,
 } from '../types/pve';
-import { PVE_PRESETS } from '../pve/presets';
+import {
+  getPresetById,
+  PVE_EXAMPLE_GRAPHS,
+  PVE_PRESETS,
+} from '../pve/presets';
+import {
+  getNodeDefinition,
+  getNodeParameterSchemas,
+  PVE_59_AUDIT_FACTS,
+  PVE_NODE_REGISTRY,
+  type PVEParamSchema,
+} from '../pve/nodeRegistry';
 import type { CameraPresetId } from '../xr/TreeStudioScene';
 import {
   generateUE5PluginFiles,
   type UE5PluginFile,
 } from '../ue5/pluginGenerator';
-import { serializePVEFile } from '../export/pveExporter';
+import {
+  generatePreImportMappingReport,
+  serializePVEFile,
+} from '../export/pveExporter';
 
 export type StudioViewTab = 'viewport' | 'graph' | 'ue5';
+type UE5SubTab = 'files' | 'mapping' | 'catalog';
+
+const LEAF_SHAPE_OPTIONS: { value: LeafShape; label: string }[] = [
+  { value: 'beech', label: 'Beech Ovates' },
+  { value: 'maple', label: 'Maple Palmated' },
+  { value: 'alder', label: 'Alder Serrated' },
+  { value: 'hazel', label: 'Hazel Broad' },
+  { value: 'aspen', label: 'Aspen Cordate' },
+  { value: 'pine', label: 'Scots / Baltic Pine Needle' },
+  { value: 'spruce', label: 'Spruce Needle Spray' },
+  { value: 'cedar', label: 'Cedar Scale Fan' },
+  { value: 'oak', label: 'Oak Lobed Leaf' },
+  { value: 'birch', label: 'Birch Deltoid' },
+  { value: 'willow', label: 'Willow Lanceolate' },
+  { value: 'cherry', label: 'Cherry / Blossom' },
+  { value: 'ginkgo', label: 'Ginkgo Bilobed Fan' },
+  { value: 'fern', label: 'Bracken / Fern Frond' },
+  { value: 'reed', label: 'Reed / Bulrush Blade' },
+  { value: 'bamboo', label: 'Bamboo Lanceolate' },
+  { value: 'palm', label: 'Palm Frond' },
+  { value: 'flower', label: 'Flowering Head' },
+  { value: 'heather', label: 'Heather / Shrub Micro' },
+  { value: 'deadwood', label: 'Deadwood / Lichen Twig' },
+];
 
 export interface StudioUICallbacks {
   onSelectPreset: (presetId: string) => void;
@@ -50,12 +77,14 @@ export interface StudioUICallbacks {
   onExportGLB: () => void;
   onDownloadUE5Plugin: () => void;
   onEnterXR: () => void;
+  onMigrateLegacy57?: () => void;
 }
 
 export class StudioUI {
   readonly root: HTMLElement;
   readonly workspace: HTMLElement;
   private presetSelect: HTMLSelectElement;
+  private speciesSearchEl!: HTMLInputElement;
   private tabButtons = new Map<StudioViewTab, HTMLButtonElement>();
   private renderModeButtons = new Map<ViewportRenderMode, HTMLButtonElement>();
   private moodButtons = new Map<StudioLightingMood, HTMLButtonElement>();
@@ -77,10 +106,16 @@ export class StudioUI {
   private shortcutsWindow!: HTMLElement;
 
   private ue5ModalEl!: HTMLElement;
+  private ue5SubTabButtons = new Map<UE5SubTab, HTMLButtonElement>();
+  private ue5FilesPaneEl!: HTMLElement;
+  private ue5MappingPaneEl!: HTMLElement;
+  private ue5CatalogPaneEl!: HTMLElement;
   private ue5FileListEl!: HTMLElement;
   private ue5CodeEl!: HTMLElement;
   private ue5FilePathEl!: HTMLElement;
   private ue5CopyBtn!: HTMLButtonElement;
+  private ue5CatalogSearchEl!: HTMLInputElement;
+  private ue5CatalogBodyEl!: HTMLElement;
 
   private toastEl!: HTMLElement;
   private toastTimer: number | null = null;
@@ -89,8 +124,10 @@ export class StudioUI {
   private dockCollapsed = false;
   private shortcutsOpen = false;
   private currentTab: StudioViewTab = 'viewport';
+  private activeUe5SubTab: UE5SubTab = 'files';
   private ue5Files: UE5PluginFile[] = generateUE5PluginFiles();
   private activeUe5FileKey = this.ue5Files[0].path;
+  private latestGraph?: PVEGraph;
   private latestTree?: PVEGeneratedTree;
   private selectedNodeId = 'n_grower';
   private windEnabled = true;
@@ -139,7 +176,7 @@ export class StudioUI {
     const bar = document.createElement('header');
     bar.className = 'studio-topbar';
 
-    // Left: Brand + Preset + Seed
+    // Left: Brand + Species Search + Preset + Seed
     const leftGroup = document.createElement('div');
     leftGroup.className = 'topbar-group';
 
@@ -150,18 +187,25 @@ export class StudioUI {
     brandName.textContent = 'PVE Studio';
     const brandTag = document.createElement('span');
     brandTag.className = 'brand-sub';
-    brandTag.textContent = 'UE5 Procedural Vegetation';
+    brandTag.textContent = 'UE 5.9.0 Procedural Vegetation';
     brand.append(brandName, brandTag);
 
+    this.speciesSearchEl = document.createElement('input');
+    this.speciesSearchEl.type = 'search';
+    this.speciesSearchEl.className = 'studio-search-input';
+    this.speciesSearchEl.placeholder = `Filter ${PVE_PRESETS.length + PVE_EXAMPLE_GRAPHS.length} presets…`;
+    this.speciesSearchEl.setAttribute('aria-label', 'Filter species and example graphs');
+
     const presetSelect = document.createElement('select');
-    presetSelect.className = 'studio-select';
+    presetSelect.className = 'studio-select studio-preset-select';
     presetSelect.setAttribute('aria-label', 'Megaplants species preset');
-    for (const preset of PVE_PRESETS) {
-      const opt = document.createElement('option');
-      opt.value = preset.id;
-      opt.textContent = preset.name;
-      presetSelect.appendChild(opt);
-    }
+    this.populatePresetOptions(presetSelect, '');
+
+    this.speciesSearchEl.addEventListener('input', () => {
+      const currentVal = presetSelect.value;
+      this.populatePresetOptions(presetSelect, this.speciesSearchEl.value, currentVal);
+    });
+
     presetSelect.addEventListener('change', () => {
       this.callbacks.onSelectPreset(presetSelect.value);
     });
@@ -172,7 +216,7 @@ export class StudioUI {
     seedBtn.textContent = 'New Seed';
     seedBtn.addEventListener('click', () => this.callbacks.onRandomizeSeed());
 
-    leftGroup.append(brand, presetSelect, seedBtn);
+    leftGroup.append(brand, this.speciesSearchEl, presetSelect, seedBtn);
 
     // Center: View mode tabs
     const centerGroup = document.createElement('nav');
@@ -182,7 +226,7 @@ export class StudioUI {
     const tabs: { id: StudioViewTab; label: string }[] = [
       { id: 'viewport', label: '3D Viewport' },
       { id: 'graph', label: 'PVE Node Graph' },
-      { id: 'ue5', label: 'UE5 Plugin & .pve' },
+      { id: 'ue5', label: 'UE 5.9 Plugin & .pve' },
     ];
     for (const tab of tabs) {
       const btn = document.createElement('button');
@@ -232,7 +276,8 @@ export class StudioUI {
     const pluginBtn = document.createElement('button');
     pluginBtn.type = 'button';
     pluginBtn.className = 'studio-btn studio-btn-accent';
-    pluginBtn.textContent = 'UE5 Plugin (.zip)';
+    pluginBtn.textContent = 'UE 5.9 Plugin (.zip)';
+    pluginBtn.title = 'Download Ready-to-Use UE 5.9.0 Plugin (Zero Visual Studio / No C++ Build)';
     pluginBtn.addEventListener('click', () =>
       this.callbacks.onDownloadUE5Plugin()
     );
@@ -284,6 +329,51 @@ export class StudioUI {
     return { el: bar, presetSelect };
   }
 
+  private populatePresetOptions(
+    select: HTMLSelectElement,
+    filterText: string,
+    preserveId?: string
+  ): void {
+    const q = filterText.trim().toLowerCase();
+    const matches = (p: (typeof PVE_PRESETS)[number]) =>
+      !q ||
+      p.id === preserveId ||
+      p.name.toLowerCase().includes(q) ||
+      p.scientificName.toLowerCase().includes(q) ||
+      (p.category ?? '').toLowerCase().includes(q);
+
+    select.innerHTML = '';
+
+    const official = PVE_PRESETS.filter((p) => p.isMegaplantsOfficial && matches(p));
+    const flora = PVE_PRESETS.filter((p) => !p.isMegaplantsOfficial && matches(p));
+    const examples = PVE_EXAMPLE_GRAPHS.filter((p) => matches(p));
+
+    const appendGroup = (label: string, items: typeof PVE_PRESETS) => {
+      if (items.length === 0) return;
+      const grp = document.createElement('optgroup');
+      grp.label = label;
+      for (const preset of items) {
+        const opt = document.createElement('option');
+        opt.value = preset.id;
+        const heightTag =
+          preset.targetHeightMeters !== undefined
+            ? ` · ${preset.targetHeightMeters}m`
+            : '';
+        opt.textContent = `${preset.name}${heightTag}`;
+        grp.appendChild(opt);
+      }
+      select.appendChild(grp);
+    };
+
+    appendGroup(`Official Quixel Megaplants (${official.length})`, official);
+    appendGroup(`UE 5.9 Example & Migration Graphs (${examples.length})`, examples);
+    appendGroup(`Global Botanical Flora (${flora.length})`, flora);
+
+    if (preserveId) {
+      select.value = preserveId;
+    }
+  }
+
   private buildInspectorPanel(): HTMLElement {
     const panel = document.createElement('aside');
     panel.className = 'inspector-panel';
@@ -332,7 +422,7 @@ export class StudioUI {
     );
 
     this.makeWindowDraggable(panel, header);
-    this.makePanelResizable(panel, resizeGrip, 280, 560, 260);
+    this.makePanelResizable(panel, resizeGrip, 300, 620, 260);
     return panel;
   }
 
@@ -495,7 +585,7 @@ export class StudioUI {
   private buildShortcutsWindow(): HTMLElement {
     const win = document.createElement('section');
     win.className = 'shortcuts-window hidden';
-    win.setAttribute('aria-label', 'UE5 Shortcuts & Controls Reference');
+    win.setAttribute('aria-label', 'UE 5.9 Shortcuts & Controls Reference');
 
     const header = document.createElement('div');
     header.className = 'inspector-header window-drag-handle';
@@ -508,7 +598,7 @@ export class StudioUI {
     grip.textContent = '⋮⋮';
     const h2 = document.createElement('h2');
     h2.className = 'inspector-heading';
-    h2.textContent = 'UE5 Shortcuts & Navigation';
+    h2.textContent = 'UE 5.9 Shortcuts & Navigation';
     titleWrap.append(grip, h2);
 
     const closeBtn = document.createElement('button');
@@ -541,8 +631,9 @@ export class StudioUI {
       {
         title: 'PVE Node Graph Editor',
         rows: [
-          ['RMB (Canvas)', 'Add Node context menu / Pan'],
-          ['Drag Pin → Pin', 'Connect typed stream wire'],
+          ['RMB (Canvas)', 'Searchable UE 5.9 Node Picker'],
+          ['Drag Pin → Empty Canvas', 'Pin-filtered Node Picker + Auto-Wire'],
+          ['Drag Pin → Pin', 'Connect compatible stream wire'],
           ['Alt + Click Pin / Wire', 'Break link / disconnect'],
           ['Ctrl + D', 'Duplicate selected node'],
           ['Del / Backspace', 'Delete selected node or wire'],
@@ -554,7 +645,7 @@ export class StudioUI {
         title: 'Studio & Files',
         rows: [
           ['Tab', 'Switch Viewport ↔ Node Graph'],
-          ['Ctrl + S', 'Export .pve asset (UE5 Z-Up cm)'],
+          ['Ctrl + S', 'Export .pve asset (UE 5.9 Z-Up cm)'],
           ['Ctrl + E', 'Export .glb mesh'],
           ['H or ?', 'Toggle this shortcuts window'],
         ],
@@ -711,17 +802,18 @@ export class StudioUI {
   private buildUE5Panel(): HTMLElement {
     const wrapper = document.createElement('section');
     wrapper.className = 'ue5-view hidden';
-    wrapper.setAttribute('aria-label', 'UE5 C++ Importer Plugin and .pve Schema');
+    wrapper.setAttribute('aria-label', 'UE 5.9.0 Zero-Compile Plugin, Mapping Report & Node Catalog');
 
     const banner = document.createElement('div');
     banner.className = 'ue5-banner';
 
     const bannerText = document.createElement('div');
     const h2 = document.createElement('h2');
-    h2.textContent = 'Unreal Engine 5.5 – 5.8 C++ PVE Studio Importer Plugin';
+    h2.textContent =
+      'Unreal Engine 5.9.0 PVE Studio Importer (Ready-to-Use, No Visual Studio Required)';
     const desc = document.createElement('p');
     desc.textContent =
-      'Drop PVEStudioImporter into YourProject/Plugins/, rebuild, and drag any exported .pve file into the Content Browser to generate UPveStudioVegetationAsset, UE 5.8 Nanite StaticMesh (GetNaniteSettings), Skeleton hierarchy, PCG Foliage Scatter DataTable, and PVE Graph nodes.';
+      'Zero-compile Unreal Engine 5.9.0 plugin powered by PythonScriptPlugin & UProceduralVegetationEditorSubsystem. Extract into <YourUE59Project>/Plugins/PVEStudioImporter and open UE 5.9.0 directly — no Visual Studio, Windows SDK, or C++ compilation needed. Auto-registers Tools -> PVE Studio menus for native UProceduralVegetation graphs, UPVWindSettings Dynamic Wind, and Unreal -> .pve export.';
     bannerText.append(h2, desc);
 
     const bannerActions = document.createElement('div');
@@ -730,7 +822,7 @@ export class StudioUI {
     const downloadZipBtn = document.createElement('button');
     downloadZipBtn.type = 'button';
     downloadZipBtn.className = 'studio-btn studio-btn-accent';
-    downloadZipBtn.textContent = 'Download PVEStudioImporter.zip';
+    downloadZipBtn.textContent = 'Download Ready UE 5.9 Plugin (.zip)';
     downloadZipBtn.addEventListener('click', () =>
       this.callbacks.onDownloadUE5Plugin()
     );
@@ -744,8 +836,27 @@ export class StudioUI {
     bannerActions.append(downloadZipBtn, downloadPveBtn);
     banner.append(bannerText, bannerActions);
 
-    const split = document.createElement('div');
-    split.className = 'ue5-split';
+    // Sub-tabs bar
+    const subTabs = document.createElement('div');
+    subTabs.className = 'ue5-subtabs';
+    const subTabDefs: { id: UE5SubTab; label: string }[] = [
+      { id: 'files', label: `Plugin Files (${this.ue5Files.length})` },
+      { id: 'mapping', label: 'Pre-Import Mapping Report' },
+      { id: 'catalog', label: `UE 5.9.0 Node Catalog (${PVE_59_AUDIT_FACTS.concretePVEClassesMatched})` },
+    ];
+    for (const st of subTabDefs) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `tab-btn ${st.id === 'files' ? 'active' : ''}`;
+      btn.textContent = st.label;
+      btn.addEventListener('click', () => this.switchUE5SubTab(st.id));
+      this.ue5SubTabButtons.set(st.id, btn);
+      subTabs.appendChild(btn);
+    }
+
+    // Sub-pane 1: Source Files + Live .pve JSON
+    this.ue5FilesPaneEl = document.createElement('div');
+    this.ue5FilesPaneEl.className = 'ue5-split';
 
     this.ue5FileListEl = document.createElement('div');
     this.ue5FileListEl.className = 'ue5-file-list';
@@ -777,11 +888,232 @@ export class StudioUI {
     pre.appendChild(this.ue5CodeEl);
 
     codePane.append(codeHeader, pre);
-    split.append(this.ue5FileListEl, codePane);
-    wrapper.append(banner, split);
+    this.ue5FilesPaneEl.append(this.ue5FileListEl, codePane);
+
+    // Sub-pane 2: Live Pre-Import Mapping Report
+    this.ue5MappingPaneEl = document.createElement('div');
+    this.ue5MappingPaneEl.className = 'ue5-scroll-pane hidden';
+
+    // Sub-pane 3: UE 5.9 Node Catalog & Version Changelog
+    this.ue5CatalogPaneEl = document.createElement('div');
+    this.ue5CatalogPaneEl.className = 'ue5-scroll-pane hidden';
+    this.buildUE5CatalogPane(this.ue5CatalogPaneEl);
+
+    wrapper.append(
+      banner,
+      subTabs,
+      this.ue5FilesPaneEl,
+      this.ue5MappingPaneEl,
+      this.ue5CatalogPaneEl
+    );
 
     this.renderUE5FileList();
     return wrapper;
+  }
+
+  private switchUE5SubTab(tab: UE5SubTab): void {
+    this.activeUe5SubTab = tab;
+    for (const [id, btn] of this.ue5SubTabButtons.entries()) {
+      btn.classList.toggle('active', id === tab);
+    }
+    this.ue5FilesPaneEl.classList.toggle('hidden', tab !== 'files');
+    this.ue5MappingPaneEl.classList.toggle('hidden', tab !== 'mapping');
+    this.ue5CatalogPaneEl.classList.toggle('hidden', tab !== 'catalog');
+
+    if (tab === 'mapping') {
+      this.renderMappingReportPane();
+    } else if (tab === 'files') {
+      this.renderActiveUE5FileContent();
+    }
+  }
+
+  private renderMappingReportPane(): void {
+    this.ue5MappingPaneEl.innerHTML = '';
+    if (!this.latestGraph) {
+      this.ue5MappingPaneEl.textContent = 'No active graph loaded.';
+      return;
+    }
+
+    const report = generatePreImportMappingReport(this.latestGraph);
+    const summaryGrid = document.createElement('div');
+    summaryGrid.className = 'mapping-summary-grid';
+
+    const cards: { label: string; value: string; cls: string }[] = [
+      { label: 'Target Unreal', value: `UE ${report.targetUnrealVersion}`, cls: '' },
+      {
+        label: 'Native Import Status',
+        value: report.canImportNativeGraph ? 'Ready' : 'Blocked',
+        cls: report.canImportNativeGraph ? 'ok' : 'err',
+      },
+      { label: 'Exact UE 5.9 Nodes', value: String(report.exactCount), cls: 'ok' },
+      { label: 'Approximated', value: String(report.approximatedCount), cls: 'warn' },
+      {
+        label: 'Unsupported / Dep',
+        value: String(report.unsupportedCount),
+        cls: report.unsupportedCount > 0 ? 'err' : '',
+      },
+    ];
+    for (const c of cards) {
+      const card = document.createElement('div');
+      card.className = `mapping-card ${c.cls}`;
+      const lbl = document.createElement('div');
+      lbl.className = 'metric-label';
+      lbl.textContent = c.label;
+      const val = document.createElement('div');
+      val.className = 'mapping-card-val';
+      val.textContent = c.value;
+      card.append(lbl, val);
+      summaryGrid.appendChild(card);
+    }
+    this.ue5MappingPaneEl.appendChild(summaryGrid);
+
+    const depsLine = document.createElement('div');
+    depsLine.className = 'mapping-deps-line';
+    depsLine.textContent = `Required UE 5.9 Plugins: ${report.missingDependencies.join(' · ')}`;
+    this.ue5MappingPaneEl.appendChild(depsLine);
+
+    if (report.blockers.length > 0) {
+      const blockerBox = document.createElement('div');
+      blockerBox.className = 'mapping-blockers-box';
+      const title = document.createElement('strong');
+      title.textContent = 'Import Blockers (Fix before Native UE 5.9 Graph Import):';
+      blockerBox.appendChild(title);
+      const ul = document.createElement('ul');
+      for (const b of report.blockers) {
+        const li = document.createElement('li');
+        li.textContent = b;
+        ul.appendChild(li);
+      }
+      blockerBox.appendChild(ul);
+      if (this.callbacks.onMigrateLegacy57) {
+        const hasDep = report.items.some((i) => i.status === 'deprecated');
+        if (hasDep) {
+          const migBtn = document.createElement('button');
+          migBtn.type = 'button';
+          migBtn.className = 'studio-btn studio-btn-sm studio-btn-accent';
+          migBtn.textContent = 'Migrate Legacy 5.7 → 5.9';
+          migBtn.addEventListener('click', () => {
+            this.callbacks.onMigrateLegacy57?.();
+            this.renderMappingReportPane();
+          });
+          blockerBox.appendChild(migBtn);
+        }
+      }
+      this.ue5MappingPaneEl.appendChild(blockerBox);
+    }
+
+    const table = document.createElement('table');
+    table.className = 'node-catalog-table';
+    table.innerHTML =
+      '<thead><tr><th>Node ID</th><th>Studio Type</th><th>Unreal 5.9 Class</th><th>Status</th><th>Detail</th></tr></thead>';
+    const tbody = document.createElement('tbody');
+    for (const item of report.items) {
+      const tr = document.createElement('tr');
+      const cells = [
+        item.nodeId,
+        item.studioType,
+        item.unrealClass,
+        item.status.toUpperCase(),
+        item.detail,
+      ];
+      cells.forEach((txt, i) => {
+        const td = document.createElement('td');
+        td.textContent = txt;
+        if (i === 3) td.className = `map-status-${item.status}`;
+        tr.appendChild(td);
+      });
+      tbody.appendChild(tr);
+    }
+    table.appendChild(tbody);
+    this.ue5MappingPaneEl.appendChild(table);
+  }
+
+  private buildUE5CatalogPane(container: HTMLElement): void {
+    const auditCard = document.createElement('div');
+    auditCard.className = 'audit-facts-card';
+
+    const hdr = document.createElement('h3');
+    hdr.className = 'shortcuts-sec-title';
+    hdr.textContent = `UE ${PVE_59_AUDIT_FACTS.targetUnrealVersion} Reflection Audit (${PVE_59_AUDIT_FACTS.concretePVEClassesMatched} Concrete PVE Classes · ${PVE_59_AUDIT_FACTS.reflectedDeclarationsMatched} Declarations)`;
+    auditCard.appendChild(hdr);
+
+    const cols = document.createElement('div');
+    cols.className = 'audit-facts-cols';
+
+    const mkList = (title: string, items: readonly string[]) => {
+      const box = document.createElement('div');
+      const h4 = document.createElement('div');
+      h4.className = 'audit-sub-hdr';
+      h4.textContent = title;
+      const ul = document.createElement('ul');
+      ul.className = 'audit-list';
+      for (const item of items) {
+        const li = document.createElement('li');
+        li.textContent = item;
+        ul.appendChild(li);
+      }
+      box.append(h4, ul);
+      return box;
+    };
+
+    cols.append(
+      mkList('UE 5.7 → 5.8 Historical Transition', PVE_59_AUDIT_FACTS.historical57To58Changes),
+      mkList('UE 5.8.4 → 5.9.0 Verified Changes', PVE_59_AUDIT_FACTS.ue584To590Changes),
+      mkList('Evidence Boundaries', PVE_59_AUDIT_FACTS.evidenceBoundaries)
+    );
+    auditCard.appendChild(cols);
+
+    const searchRow = document.createElement('div');
+    searchRow.className = 'catalog-search-row';
+    this.ue5CatalogSearchEl = document.createElement('input');
+    this.ue5CatalogSearchEl.type = 'search';
+    this.ue5CatalogSearchEl.className = 'studio-search-input catalog-search-input';
+    this.ue5CatalogSearchEl.placeholder =
+      'Search UE 5.9 classes (UPVGrower*, UPVExport*, PCG, Debug, Deprecated)…';
+    this.ue5CatalogSearchEl.addEventListener('input', () =>
+      this.renderCatalogRows()
+    );
+    searchRow.appendChild(this.ue5CatalogSearchEl);
+
+    const table = document.createElement('table');
+    table.className = 'node-catalog-table';
+    table.innerHTML =
+      '<thead><tr><th>Display Name</th><th>Unreal Class / Header</th><th>Category</th><th>Visibility</th><th>Execution Support</th></tr></thead>';
+    this.ue5CatalogBodyEl = document.createElement('tbody');
+    table.appendChild(this.ue5CatalogBodyEl);
+
+    container.append(auditCard, searchRow, table);
+    this.renderCatalogRows();
+  }
+
+  private renderCatalogRows(): void {
+    const q = (this.ue5CatalogSearchEl?.value ?? '').trim().toLowerCase();
+    this.ue5CatalogBodyEl.innerHTML = '';
+
+    for (const def of PVE_NODE_REGISTRY) {
+      if (
+        q &&
+        !def.displayName.toLowerCase().includes(q) &&
+        !def.unrealClass.toLowerCase().includes(q) &&
+        !def.category.toLowerCase().includes(q) &&
+        !def.visibility.toLowerCase().includes(q)
+      ) {
+        continue;
+      }
+      const tr = document.createElement('tr');
+      const c1 = document.createElement('td');
+      c1.textContent = `${def.displayName} (${def.studioType})`;
+      const c2 = document.createElement('td');
+      c2.textContent = `${def.unrealClass} · ${def.unrealHeader}`;
+      const c3 = document.createElement('td');
+      c3.textContent = def.category;
+      const c4 = document.createElement('td');
+      c4.textContent = def.inheritedFromPCG ? `${def.visibility} (PCG)` : def.visibility;
+      const c5 = document.createElement('td');
+      c5.textContent = def.executionSupport.note;
+      tr.append(c1, c2, c3, c4, c5);
+      this.ue5CatalogBodyEl.appendChild(tr);
+    }
   }
 
   private renderUE5FileList(): void {
@@ -834,7 +1166,7 @@ export class StudioUI {
     if (this.activeUe5FileKey === '__LIVE_PVE_JSON__') {
       this.ue5FilePathEl.textContent = `${
         this.latestTree?.presetMeta.presetId || 'tree'
-      }.pve (UE5 Z-Up cm Preview — truncated arrays for readability)`;
+      }.pve (UE 5.9.0 Z-Up cm Preview — truncated arrays for readability)`;
       if (!this.latestTree) {
         this.ue5CodeEl.textContent = '// Generating asset...';
         return;
@@ -873,7 +1205,11 @@ export class StudioUI {
       tab === 'ue5' || !this.inspectorOpen
     );
     if (tab === 'ue5') {
-      this.renderActiveUE5FileContent();
+      if (this.activeUe5SubTab === 'mapping') {
+        this.renderMappingReportPane();
+      } else {
+        this.renderActiveUE5FileContent();
+      }
     }
   }
 
@@ -908,8 +1244,12 @@ export class StudioUI {
     tree: PVEGeneratedTree,
     selectedNodeId: string
   ): void {
+    this.latestGraph = graph;
     this.latestTree = tree;
     this.selectedNodeId = selectedNodeId;
+    if (this.speciesSearchEl.value) {
+      this.populatePresetOptions(this.presetSelect, this.speciesSearchEl.value, tree.presetMeta.presetId);
+    }
     this.presetSelect.value = tree.presetMeta.presetId;
 
     this.renderMetrics(tree);
@@ -919,8 +1259,12 @@ export class StudioUI {
     if (node) {
       this.renderNodeInspector(node);
     }
-    if (this.currentTab === 'ue5' && this.activeUe5FileKey === '__LIVE_PVE_JSON__') {
-      this.renderActiveUE5FileContent();
+    if (this.currentTab === 'ue5') {
+      if (this.activeUe5SubTab === 'mapping') {
+        this.renderMappingReportPane();
+      } else if (this.activeUe5FileKey === '__LIVE_PVE_JSON__') {
+        this.renderActiveUE5FileContent();
+      }
     }
   }
 
@@ -975,7 +1319,11 @@ export class StudioUI {
 
   private renderNodeInspector(node: PVENode): void {
     this.inspectorBody.innerHTML = '';
+    const def = getNodeDefinition(node.type);
+    const schemas = getNodeParameterSchemas(node.type);
+    const paramsObj = node.params as Record<string, unknown>;
 
+    // Header banner
     const nodeCardHeader = document.createElement('div');
     nodeCardHeader.className = 'insp-node-banner';
     const titleWrap = document.createElement('div');
@@ -984,17 +1332,12 @@ export class StudioUI {
     h3.textContent = node.title;
     const sub = document.createElement('div');
     sub.className = 'insp-node-sub';
-    sub.textContent = `${node.category} · ${node.subtitle}`;
+    sub.textContent = `${node.category} · ${def.unrealClass}`;
     titleWrap.append(h3, sub);
     nodeCardHeader.appendChild(titleWrap);
 
-    if (
-      node.type === 'grafter' ||
-      node.type === 'twist' ||
-      node.type === 'scale' ||
-      node.type === 'gravity' ||
-      node.type === 'carve'
-    ) {
+    const isSink = node.type === 'export' || node.type === 'output';
+    if (!isSink && node.type !== 'preset') {
       const toggleBtn = document.createElement('button');
       toggleBtn.type = 'button';
       toggleBtn.className = `studio-btn studio-btn-sm ${
@@ -1008,6 +1351,57 @@ export class StudioUI {
     }
     this.inspectorBody.appendChild(nodeCardHeader);
 
+    // Active species / Fab metadata ribbon if relevant
+    const activePreset = getPresetById(
+      this.latestTree?.presetMeta.presetId ?? PVE_PRESETS[0].id
+    );
+    if (activePreset?.isMegaplantsOfficial && activePreset.fabUrl) {
+      const fabBox = document.createElement('div');
+      fabBox.className = 'insp-species-fab';
+      const txt = document.createElement('span');
+      txt.textContent = `Quixel Megaplants · ${activePreset.scientificName}`;
+      const link = document.createElement('a');
+      link.href = activePreset.fabUrl;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.textContent = 'Fab Listing ↗';
+      fabBox.append(txt, link);
+      this.inspectorBody.appendChild(fabBox);
+    }
+
+    // Execution support / deprecation callout
+    if (
+      def.executionSupport.referenceOnly ||
+      def.visibility === 'Deprecated' ||
+      def.visibility === 'DebugOnly' ||
+      def.visibility === 'StudioCompatibility'
+    ) {
+      const callout = document.createElement('div');
+      callout.className = `insp-callout ${
+        def.visibility === 'Deprecated'
+          ? 'warn'
+          : def.executionSupport.referenceOnly
+            ? 'ref'
+            : 'info'
+      }`;
+      callout.textContent = def.executionSupport.note;
+      if (
+        (node.type === 'presetLoader' ||
+          node.type === 'importer' ||
+          node.type === 'output') &&
+        this.callbacks.onMigrateLegacy57
+      ) {
+        const migBtn = document.createElement('button');
+        migBtn.type = 'button';
+        migBtn.className = 'studio-btn studio-btn-sm studio-btn-accent';
+        migBtn.textContent = 'Migrate Legacy 5.7 → 5.9';
+        migBtn.addEventListener('click', () => this.callbacks.onMigrateLegacy57?.());
+        callout.appendChild(migBtn);
+      }
+      this.inspectorBody.appendChild(callout);
+    }
+
+    // Parameter controls from nodeRegistry schemas
     const fields = document.createElement('div');
     fields.className = 'insp-fields';
 
@@ -1015,373 +1409,460 @@ export class StudioUI {
       this.callbacks.onUpdateNodeParams(node.id, () => fn());
     };
 
-    switch (node.type) {
-      case 'preset': {
-        const p = node.params as PresetNodeParams;
-        fields.append(
-          this.makeSelectControl(
-            'Bark Style',
-            p.barkStyle,
-            [
-              { value: 'beech', label: 'European Beech (Smooth Lenticels)' },
-              { value: 'maple', label: 'Norway Maple (Ridged)' },
-              { value: 'alder', label: 'Black Alder (Fissured)' },
-              { value: 'hazel', label: 'Common Hazel (Banded Lenticels)' },
-              { value: 'aspen', label: 'European Aspen (Pale + Diamonds)' },
-              { value: 'pine', label: 'Scots Pine (Plated Fissures)' },
-            ],
-            (v) => mutate(() => (p.barkStyle = v as BarkStyle))
-          ),
-          this.makeSliderControl('Master Seed', p.seed, 1, 99999, 1, 0, (v) =>
-            mutate(() => (p.seed = Math.round(v)))
-          )
-        );
-        break;
-      }
-      case 'grower': {
-        const p = node.params as GrowerNodeParams;
-        fields.append(
-          this.makeSliderControl('Tree Height (m)', p.treeHeight, 1.5, 9.0, 0.1, 2, (v) =>
-            mutate(() => (p.treeHeight = v))
-          ),
-          this.makeSliderControl('Trunk Radius (m)', p.trunkRadius, 0.05, 0.45, 0.01, 2, (v) =>
-            mutate(() => (p.trunkRadius = v))
-          ),
-          this.makeSliderControl('Root Flare', p.rootFlare, 1.0, 2.5, 0.05, 2, (v) =>
-            mutate(() => (p.rootFlare = v))
-          ),
-          this.makeSliderControl('Generations', p.generations, 2, 3, 1, 0, (v) =>
-            mutate(() => (p.generations = Math.round(v)))
-          ),
-          this.makeSliderControl('Branch Segments', p.segmentsPerBranch, 3, 8, 1, 0, (v) =>
-            mutate(() => (p.segmentsPerBranch = Math.round(v)))
-          ),
-          this.makeSelectControl(
-            'Phyllotaxy',
-            p.phyllotaxy,
-            [
-              { value: 'golden', label: 'Golden Angle (137.5°)' },
-              { value: 'alternate', label: 'Alternate' },
-              { value: 'opposite', label: 'Opposite Pairs' },
-              { value: 'whorled', label: 'Whorled Tiers' },
-            ],
-            (v) => mutate(() => (p.phyllotaxy = v as PhyllotaxyMode))
-          ),
-          this.makeSliderControl('Apical Dominance', p.apicalDominance, 0, 1, 0.02, 2, (v) =>
-            mutate(() => (p.apicalDominance = v))
-          ),
-          this.makeSliderControl('Phototropism', p.phototropism, 0, 1, 0.02, 2, (v) =>
-            mutate(() => (p.phototropism = v))
-          ),
-          this.makeSliderControl('Gravitropism', p.gravitropism, -0.5, 0.5, 0.02, 2, (v) =>
-            mutate(() => (p.gravitropism = v))
-          ),
-          this.makeSliderControl('Branch Angle (°)', p.branchAngle, 15, 78, 1, 0, (v) =>
-            mutate(() => (p.branchAngle = v))
-          ),
-          this.makeSliderControl('Branch Density', p.branchDensity, 0.35, 1.0, 0.02, 2, (v) =>
-            mutate(() => (p.branchDensity = v))
-          ),
-          this.makeSliderControl('Length Decay', p.lengthDecay, 0.35, 0.85, 0.02, 2, (v) =>
-            mutate(() => (p.lengthDecay = v))
-          ),
-          this.makeSliderControl('Radius Decay', p.radiusDecay, 0.35, 0.8, 0.02, 2, (v) =>
-            mutate(() => (p.radiusDecay = v))
-          ),
-          this.makeSliderControl('Taper Exponent', p.taperExponent, 0.5, 2.2, 0.05, 2, (v) =>
-            mutate(() => (p.taperExponent = v))
-          )
-        );
-        break;
-      }
-      case 'grafter': {
-        const p = node.params as GrafterNodeParams;
-        fields.append(
-          this.makeSliderControl('Graft Probability', p.graftProbability, 0, 1, 0.05, 2, (v) =>
-            mutate(() => (p.graftProbability = v))
-          ),
-          this.makeSliderControl('Sub-Branches', p.graftSubBranches, 1, 4, 1, 0, (v) =>
-            mutate(() => (p.graftSubBranches = Math.round(v)))
-          ),
-          this.makeSliderControl('Graft Scale', p.graftScale, 0.2, 1.0, 0.05, 2, (v) =>
-            mutate(() => (p.graftScale = v))
-          ),
-          this.makeSliderControl('Graft Spread (°)', p.graftSpreadAngle, 12, 70, 1, 0, (v) =>
-            mutate(() => (p.graftSpreadAngle = v))
-          ),
-          this.makeSliderControl('Basal Shoots', p.basalShoots, 0, 5, 1, 0, (v) =>
-            mutate(() => (p.basalShoots = Math.round(v)))
-          )
-        );
-        break;
-      }
-      case 'twist': {
-        const p = node.params as TwistNodeParams;
-        fields.append(
-          this.makeSliderControl('Trunk Twist Turns', p.trunkTwistTurns, -1.5, 1.5, 0.05, 2, (v) =>
-            mutate(() => (p.trunkTwistTurns = v))
-          ),
-          this.makeSliderControl('Branch Curl', p.branchCurlStrength, 0, 0.6, 0.02, 2, (v) =>
-            mutate(() => (p.branchCurlStrength = v))
-          ),
-          this.makeSliderControl('Noise Frequency', p.noiseFrequency, 0.2, 3.0, 0.05, 2, (v) =>
-            mutate(() => (p.noiseFrequency = v))
-          ),
-          this.makeSliderControl('Knot Strength', p.knotStrength, 0, 0.5, 0.02, 2, (v) =>
-            mutate(() => (p.knotStrength = v))
-          )
-        );
-        break;
-      }
-      case 'scale': {
-        const p = node.params as ScaleNodeParams;
-        fields.append(
-          this.makeSliderControl('Global Scale', p.globalScale, 0.5, 1.8, 0.02, 2, (v) =>
-            mutate(() => (p.globalScale = v))
-          ),
-          this.makeSliderControl('Height Scale', p.heightScale, 0.6, 1.6, 0.02, 2, (v) =>
-            mutate(() => (p.heightScale = v))
-          ),
-          this.makeSliderControl('Radius Scale', p.radiusScale, 0.5, 1.8, 0.02, 2, (v) =>
-            mutate(() => (p.radiusScale = v))
-          ),
-          this.makeSliderControl('Crown Spread', p.crownSpreadScale, 0.5, 1.8, 0.02, 2, (v) =>
-            mutate(() => (p.crownSpreadScale = v))
-          ),
-          this.makeSliderControl('Twig Scale', p.twigScale, 0.5, 1.6, 0.02, 2, (v) =>
-            mutate(() => (p.twigScale = v))
-          )
-        );
-        break;
-      }
-      case 'gravity': {
-        const p = node.params as GravityNodeParams;
-        fields.append(
-          this.makeSliderControl('Gravity Strength', p.gravityStrength, 0, 1.0, 0.02, 2, (v) =>
-            mutate(() => (p.gravityStrength = v))
-          ),
-          this.makeSliderControl('Branch Flexibility', p.branchFlexibility, 0, 1.0, 0.02, 2, (v) =>
-            mutate(() => (p.branchFlexibility = v))
-          ),
-          this.makeSliderControl('Tip Droop Bias', p.tipDroopBias, -0.5, 1.0, 0.02, 2, (v) =>
-            mutate(() => (p.tipDroopBias = v))
-          ),
-          this.makeSliderControl('Sun Upward Lift', p.sunUpwardLift, 0, 1.0, 0.02, 2, (v) =>
-            mutate(() => (p.sunUpwardLift = v))
-          )
-        );
-        break;
-      }
-      case 'carve': {
-        const p = node.params as CarveNodeParams;
-        fields.append(
-          this.makeSelectControl(
-            'Carve Mode',
-            p.mode,
-            [
-              { value: 'dome', label: 'Canopy Dome' },
-              { value: 'clearance', label: 'Lower Clearance' },
-              { value: 'windShear', label: 'Wind Shear' },
-              { value: 'asymmetric', label: 'Asymmetric Prune' },
-            ],
-            (v) => mutate(() => (p.mode = v as CarveMode))
-          ),
-          this.makeSliderControl('Crown Radius (m)', p.crownRadius, 0.8, 4.5, 0.05, 2, (v) =>
-            mutate(() => (p.crownRadius = v))
-          ),
-          this.makeSliderControl('Crown Height Offset', p.crownHeightOffset, 1.0, 6.0, 0.1, 1, (v) =>
-            mutate(() => (p.crownHeightOffset = v))
-          ),
-          this.makeSliderControl('Clearance Height (m)', p.clearanceHeight, 0, 3.5, 0.05, 2, (v) =>
-            mutate(() => (p.clearanceHeight = v))
-          ),
-          this.makeSliderControl('Wind Shear Dir (°)', p.windShearDirectionDeg, 0, 360, 5, 0, (v) =>
-            mutate(() => (p.windShearDirectionDeg = v))
-          ),
-          this.makeSliderControl('Wind Shear Strength', p.windShearStrength, 0, 1.0, 0.02, 2, (v) =>
-            mutate(() => (p.windShearStrength = v))
-          ),
-          this.makeSliderControl('Carve Hardness', p.carveHardness, 0, 1.0, 0.02, 2, (v) =>
-            mutate(() => (p.carveHardness = v))
-          ),
-          this.makeToggleControl('Show Carve Volume Gizmo', p.showGizmo, (chk) =>
-            mutate(() => (p.showGizmo = chk))
-          )
-        );
-        break;
-      }
-      case 'meshBuilder': {
-        const p = node.params as MeshBuilderNodeParams;
-        fields.append(
-          this.makeSliderControl('Trunk Radial Segs', p.radialSegmentsTrunk, 6, 18, 1, 0, (v) =>
-            mutate(() => (p.radialSegmentsTrunk = Math.round(v)))
-          ),
-          this.makeSliderControl('Branch Radial Segs', p.radialSegmentsBranch, 4, 12, 1, 0, (v) =>
-            mutate(() => (p.radialSegmentsBranch = Math.round(v)))
-          ),
-          this.makeSliderControl('Bark UV Tile U', p.barkUVTileU, 1, 6, 0.5, 1, (v) =>
-            mutate(() => (p.barkUVTileU = v))
-          ),
-          this.makeSliderControl('Bark UV Tile V', p.barkUVTileV, 0.5, 6, 0.25, 2, (v) =>
-            mutate(() => (p.barkUVTileV = v))
-          ),
-          this.makeColorControl('Bark Primary Color', p.barkColorHex, (hex) =>
-            mutate(() => (p.barkColorHex = hex))
-          ),
-          this.makeColorControl('Bark Secondary Color', p.barkSecondaryHex, (hex) =>
-            mutate(() => (p.barkSecondaryHex = hex))
-          ),
-          this.makeSliderControl('Bark Roughness', p.barkRoughness, 0.2, 1.0, 0.02, 2, (v) =>
-            mutate(() => (p.barkRoughness = v))
-          ),
-          this.makeSliderControl('LOD Bone Reduction', p.boneReductionRatio, 0.1, 0.9, 0.05, 2, (v) =>
-            mutate(() => (p.boneReductionRatio = v))
-          )
-        );
-        break;
-      }
-      case 'foliagePalette': {
-        const p = node.params as FoliagePaletteNodeParams;
-        fields.append(
-          this.makeSliderControl('Seasonality (Lush → Autumn)', p.seasonality, 0, 1, 0.02, 2, (v) =>
-            mutate(() => (p.seasonality = v))
-          )
-        );
-        p.slots.forEach((slot, idx) => {
-          const box = document.createElement('div');
-          box.className = 'palette-slot-card';
-          const hdr = document.createElement('div');
-          hdr.className = 'palette-slot-header';
-          hdr.textContent = `Slot ${idx + 1}: ${slot.name}`;
-          box.append(
-            hdr,
-            this.makeSelectControl(
-              'Leaf Shape',
-              slot.leafShape,
-              [
-                { value: 'beech', label: 'Beech Ovates' },
-                { value: 'maple', label: 'Maple Palmated' },
-                { value: 'alder', label: 'Alder Serrated' },
-                { value: 'hazel', label: 'Hazel Broad' },
-                { value: 'aspen', label: 'Aspen Cordate' },
-                { value: 'pine', label: 'Scots Pine Fascicle' },
-              ],
-              (v) => mutate(() => (slot.leafShape = v as LeafShape))
-            ),
-            this.makeSliderControl('Leaf Size (m)', slot.leafSize, 0.14, 0.65, 0.01, 2, (v) =>
-              mutate(() => (slot.leafSize = v))
-            ),
-            this.makeColorControl('Base Color', slot.baseColorHex, (hex) =>
-              mutate(() => (slot.baseColorHex = hex))
-            ),
-            this.makeColorControl('Autumn Color', slot.autumnColorHex, (hex) =>
-              mutate(() => (slot.autumnColorHex = hex))
-            )
-          );
-          fields.appendChild(box);
-        });
-        break;
-      }
-      case 'foliageDistributor': {
-        const p = node.params as FoliageDistributorNodeParams;
-        fields.append(
-          this.makeSelectControl(
-            'Distribution Method',
-            p.distributionMethod,
-            [
-              { value: 'botanical', label: 'Botanical (Chain Masked)' },
-              { value: 'parametric', label: 'Parametric (Tip Weighted)' },
-            ],
-            (v) =>
-              mutate(
-                () => (p.distributionMethod = v as FoliageDistributionMethod)
-              )
-          ),
-          this.makeSliderControl('Density (/m)', p.densityPerMeter, 2, 16, 0.5, 1, (v) =>
-            mutate(() => (p.densityPerMeter = v))
-          ),
-          this.makeSliderControl('Chain Mask Radius (m)', p.chainMaskRadius, 0.05, 0.45, 0.01, 2, (v) =>
-            mutate(() => (p.chainMaskRadius = v))
-          ),
-          this.makeSliderControl('Sun Exposure Bias', p.sunExposureBias, 0, 1, 0.02, 2, (v) =>
-            mutate(() => (p.sunExposureBias = v))
-          ),
-          this.makeSliderControl('Orientation Up Bias', p.orientationUpBias, 0, 1, 0.02, 2, (v) =>
-            mutate(() => (p.orientationUpBias = v))
-          ),
-          this.makeSliderControl('Min Chain Pos', p.minNormalizedPos, 0, 0.9, 0.02, 2, (v) =>
-            mutate(() => (p.minNormalizedPos = v))
-          ),
-          this.makeSliderControl('Scale Variance', p.scaleVariance, 0, 0.6, 0.02, 2, (v) =>
-            mutate(() => (p.scaleVariance = v))
-          )
-        );
-        break;
-      }
-      case 'output': {
-        const p = node.params as OutputNodeParams;
-        fields.append(
-          this.makeToggleControl('Enable UE5 Nanite Foliage', p.enableNaniteFoliage, (chk) =>
-            mutate(() => (p.enableNaniteFoliage = chk))
-          ),
-          this.makeToggleControl('Enable Voxel Fallback', p.enableVoxelFallback, (chk) =>
-            mutate(() => (p.enableVoxelFallback = chk))
-          ),
-          this.makeSliderControl('Wind Speed', p.windSpeed, 0.2, 3.0, 0.05, 2, (v) =>
-            mutate(() => (p.windSpeed = v))
-          ),
-          this.makeSliderControl('Wind Strength', p.windStrength, 0, 1.0, 0.02, 2, (v) =>
-            mutate(() => (p.windStrength = v))
-          ),
-          this.makeSliderControl('Wind Direction (°)', p.windDirectionDeg, 0, 360, 5, 0, (v) =>
-            mutate(() => (p.windDirectionDeg = v))
-          ),
-          this.makeSliderControl('LOD Count', p.lodCount, 1, 6, 1, 0, (v) =>
-            mutate(() => (p.lodCount = Math.round(v)))
-          )
-        );
-        break;
+    if (schemas.length === 0) {
+      const emptyNote = document.createElement('div');
+      emptyNote.className = 'insp-empty-note';
+      emptyNote.textContent =
+        'No editable scalar properties on this node. Wire inputs/outputs in PVE Node Graph.';
+      fields.appendChild(emptyNote);
+    } else {
+      for (const schema of schemas) {
+        if (schema.editCondition && !schema.editCondition(paramsObj)) {
+          continue;
+        }
+        const ctrl = this.renderSchemaControl(node, schema, paramsObj, mutate);
+        if (ctrl) fields.appendChild(ctrl);
       }
     }
 
     this.inspectorBody.appendChild(fields);
+
+    // Node Output Inspection section
+    const inspection: PVENodeInspectionData | undefined =
+      this.latestTree?.nodeInspections?.[node.id];
+    if (inspection) {
+      this.inspectorBody.appendChild(this.renderInspectionCard(inspection));
+    }
   }
 
-  private makeSliderControl(
-    label: string,
+  private renderSchemaControl(
+    node: PVENode,
+    schema: PVEParamSchema,
+    paramsObj: Record<string, unknown>,
+    mutate: (fn: () => void) => void
+  ): HTMLElement | null {
+    const rawVal = paramsObj[schema.key] ?? schema.defaultValue;
+
+    if (schema.readOnly) {
+      const row = document.createElement('div');
+      row.className = 'insp-control insp-control-inline';
+      const lbl = document.createElement('span');
+      lbl.textContent = schema.label;
+      const val = document.createElement('span');
+      val.className = 'insp-value';
+      val.textContent = String(rawVal ?? '');
+      row.append(lbl, val);
+      return row;
+    }
+
+    switch (schema.type) {
+      case 'number':
+      case 'integer': {
+        const numericVal =
+          typeof rawVal === 'number' && Number.isFinite(rawVal)
+            ? rawVal
+            : Number(schema.defaultValue ?? 0);
+        return this.makeEditableNumericControl(schema, numericVal, (next) => {
+          mutate(() => {
+            paramsObj[schema.key] =
+              schema.type === 'integer' ? Math.round(next) : next;
+          });
+        });
+      }
+      case 'enum': {
+        const strVal = String(rawVal ?? schema.defaultValue ?? '');
+        const wasNumber = typeof rawVal === 'number';
+        return this.makeSelectControl(
+          schema.label,
+          strVal,
+          schema.enumOptions ?? [],
+          (next) => {
+            mutate(() => {
+              paramsObj[schema.key] = wasNumber ? Number(next) : next;
+            });
+            this.renderNodeInspector(node);
+          }
+        );
+      }
+      case 'boolean': {
+        return this.makeToggleControl(schema.label, Boolean(rawVal), (chk) => {
+          mutate(() => {
+            paramsObj[schema.key] = chk;
+          });
+          this.renderNodeInspector(node);
+        });
+      }
+      case 'color': {
+        return this.makeColorControl(
+          schema.label,
+          String(rawVal ?? '#ffffff'),
+          (hex) => {
+            mutate(() => {
+              paramsObj[schema.key] = hex;
+            });
+          }
+        );
+      }
+      case 'string': {
+        return this.makeTextControl(
+          schema.label,
+          String(rawVal ?? ''),
+          schema.unrealPropertyPath,
+          (txt) => {
+            mutate(() => {
+              paramsObj[schema.key] = txt;
+            });
+          }
+        );
+      }
+      case 'vec3': {
+        const vec = (rawVal as Vec3 | undefined) ?? { x: 0, y: 0, z: 0 };
+        return this.makeVec3Control(schema.label, vec, (nextVec) => {
+          mutate(() => {
+            paramsObj[schema.key] = nextVec;
+          });
+        });
+      }
+      case 'slots': {
+        return this.renderFoliageSlotsControl(
+          node,
+          node.params as FoliagePaletteNodeParams,
+          mutate
+        );
+      }
+      default:
+        return null;
+    }
+  }
+
+  private renderFoliageSlotsControl(
+    node: PVENode,
+    paletteParams: FoliagePaletteNodeParams,
+    mutate: (fn: () => void) => void
+  ): HTMLElement {
+    const wrap = document.createElement('div');
+    wrap.className = 'palette-slots-wrap';
+
+    paletteParams.slots.forEach((slot, idx) => {
+      const box = document.createElement('div');
+      box.className = 'palette-slot-card';
+
+      const hdr = document.createElement('div');
+      hdr.className = 'palette-slot-header';
+      const title = document.createElement('span');
+      title.textContent = `Slot ${idx + 1}: ${slot.name}`;
+      hdr.appendChild(title);
+
+      if (paletteParams.slots.length > 1) {
+        const remBtn = document.createElement('button');
+        remBtn.type = 'button';
+        remBtn.className = 'studio-btn studio-btn-sm';
+        remBtn.textContent = 'Remove';
+        remBtn.addEventListener('click', () => {
+          mutate(() => {
+            paletteParams.slots.splice(idx, 1);
+          });
+          this.renderNodeInspector(node);
+        });
+        hdr.appendChild(remBtn);
+      }
+
+      const leafSizeSchema: PVEParamSchema = {
+        key: `slot_${idx}_leafSize`,
+        unrealPropertyPath: `FoliageInfos[${idx}].Scale`,
+        label: 'Leaf Size',
+        type: 'number',
+        units: 'm',
+        defaultValue: 0.34,
+        sliderMin: 0.03,
+        sliderMax: 1.5,
+        clampMin: 0.01,
+        step: 0.01,
+        decimals: 2,
+        description: 'Foliage card physical span.',
+        sourceRef: 'FoliagePalette',
+      };
+
+      const cardsSchema: PVEParamSchema = {
+        key: `slot_${idx}_cards`,
+        unrealPropertyPath: `FoliageInfos[${idx}].CardsPerCluster`,
+        label: 'Cards / Cluster',
+        type: 'integer',
+        defaultValue: 3,
+        sliderMin: 1,
+        sliderMax: 8,
+        clampMin: 1,
+        step: 1,
+        decimals: 0,
+        description: 'Crossed foliage cards per scatter instance.',
+        sourceRef: 'FoliagePalette',
+      };
+
+      box.append(
+        hdr,
+        this.makeSelectControl(
+          'Leaf Shape',
+          slot.leafShape,
+          LEAF_SHAPE_OPTIONS,
+          (v) => mutate(() => (slot.leafShape = v as LeafShape))
+        ),
+        this.makeEditableNumericControl(leafSizeSchema, slot.leafSize, (v) =>
+          mutate(() => (slot.leafSize = v))
+        ),
+        this.makeEditableNumericControl(
+          cardsSchema,
+          slot.cardsPerCluster,
+          (v) => mutate(() => (slot.cardsPerCluster = Math.round(v)))
+        ),
+        this.makeColorControl('Base Color', slot.baseColorHex, (hex) =>
+          mutate(() => (slot.baseColorHex = hex))
+        ),
+        this.makeColorControl('Tip Color', slot.tipColorHex, (hex) =>
+          mutate(() => (slot.tipColorHex = hex))
+        ),
+        this.makeColorControl('Autumn Color', slot.autumnColorHex, (hex) =>
+          mutate(() => (slot.autumnColorHex = hex))
+        ),
+        this.makeToggleControl('Use As Mask (bUseAsMask)', Boolean(slot.useAsMask), (chk) =>
+          mutate(() => (slot.useAsMask = chk))
+        )
+      );
+      wrap.appendChild(box);
+    });
+
+    const addSlotBtn = document.createElement('button');
+    addSlotBtn.type = 'button';
+    addSlotBtn.className = 'studio-btn studio-btn-sm studio-btn-accent';
+    addSlotBtn.textContent = '+ Add Foliage Slot';
+    addSlotBtn.addEventListener('click', () => {
+      const nextIdx = paletteParams.slots.length + 1;
+      const newSlot: FoliagePaletteSlot = {
+        id: `slot_${Date.now().toString(36)}`,
+        name: `Variant ${nextIdx}`,
+        leafShape: paletteParams.slots[0]?.leafShape ?? 'beech',
+        baseColorHex: '#4a8c3a',
+        tipColorHex: '#7cc452',
+        autumnColorHex: '#c87228',
+        leafSize: 0.3,
+        cardsPerCluster: 3,
+        roughness: 0.45,
+        subsurfaceStrength: 0.65,
+        useAsMask: false,
+      };
+      mutate(() => {
+        paletteParams.slots.push(newSlot);
+      });
+      this.renderNodeInspector(node);
+    });
+    wrap.appendChild(addSlotBtn);
+    return wrap;
+  }
+
+  private renderInspectionCard(data: PVENodeInspectionData): HTMLElement {
+    const card = document.createElement('section');
+    card.className = 'node-inspection-card';
+    card.setAttribute('aria-label', 'Node Output Inspection');
+
+    const hdr = document.createElement('div');
+    hdr.className = 'node-inspection-header';
+    const title = document.createElement('span');
+    title.className = 'node-inspection-title';
+    title.textContent = 'Node Output Inspection';
+    const status = document.createElement('span');
+    status.className = `insp-status-pill ${data.status}`;
+    status.textContent = data.status.toUpperCase();
+    hdr.append(title, status);
+
+    const summary = document.createElement('div');
+    summary.className = 'node-inspection-summary';
+    summary.textContent = data.summary;
+
+    card.append(hdr, summary);
+
+    const countsGrid = document.createElement('div');
+    countsGrid.className = 'node-inspection-counts';
+    const entries: [string, number | undefined][] = [
+      ['PCG Points', data.counts.pcgPoints],
+      ['Bones', data.counts.bones],
+      ['Active', data.counts.activeBones],
+      ['Repaired', data.counts.branchesRemovedByRepair],
+      ['Vertices', data.counts.vertices],
+      ['Triangles', data.counts.triangles],
+      ['Foliage', data.counts.foliageInstances],
+      ['Slots', data.counts.slots],
+    ];
+    for (const [lbl, val] of entries) {
+      if (val === undefined) continue;
+      const chip = document.createElement('span');
+      chip.className = 'insp-count-chip';
+      chip.textContent = `${lbl}: ${val.toLocaleString()}`;
+      countsGrid.appendChild(chip);
+    }
+    if (countsGrid.childElementCount > 0) {
+      card.appendChild(countsGrid);
+    }
+
+    if (data.sampleItems.length > 0) {
+      const samples = document.createElement('ul');
+      samples.className = 'node-inspection-samples';
+      for (const s of data.sampleItems.slice(0, 4)) {
+        const li = document.createElement('li');
+        li.textContent = s;
+        samples.appendChild(li);
+      }
+      card.appendChild(samples);
+    }
+
+    if (data.warnings.length > 0) {
+      const warns = document.createElement('div');
+      warns.className = 'node-inspection-warnings';
+      warns.textContent = data.warnings.join(' · ');
+      card.appendChild(warns);
+    }
+
+    return card;
+  }
+
+  private makeEditableNumericControl(
+    schema: PVEParamSchema,
     value: number,
-    min: number,
-    max: number,
-    step: number,
-    decimals: number,
     onChange: (val: number) => void
   ): HTMLElement {
-    const row = document.createElement('label');
+    const row = document.createElement('div');
     row.className = 'insp-control';
 
     const top = document.createElement('div');
     top.className = 'insp-control-top';
-    const lbl = document.createElement('span');
-    lbl.textContent = label;
-    const valSpan = document.createElement('span');
-    valSpan.className = 'insp-value';
-    valSpan.textContent = value.toFixed(decimals);
-    top.append(lbl, valSpan);
 
-    const input = document.createElement('input');
-    input.type = 'range';
-    input.className = 'insp-range';
-    input.min = String(min);
-    input.max = String(max);
-    input.step = String(step);
-    input.value = String(value);
-    input.addEventListener('input', () => {
-      const n = Number(input.value);
-      valSpan.textContent = n.toFixed(decimals);
+    const lbl = document.createElement('label');
+    lbl.className = 'insp-label-text';
+    lbl.textContent = schema.units ? `${schema.label} (${schema.units})` : schema.label;
+    lbl.title = `${schema.unrealPropertyPath}: ${schema.description}`;
+
+    const numInput = document.createElement('input');
+    numInput.type = 'number';
+    numInput.className = 'insp-num-input';
+    numInput.setAttribute('aria-label', schema.label);
+    const decimals = schema.decimals ?? (schema.type === 'integer' ? 0 : 2);
+    numInput.step = String(schema.step ?? (schema.type === 'integer' ? 1 : 'any'));
+    if (schema.clampMin !== undefined) numInput.min = String(schema.clampMin);
+    if (schema.clampMax !== undefined) numInput.max = String(schema.clampMax);
+    numInput.value = Number.isFinite(value)
+      ? Number(value.toFixed(decimals)).toString()
+      : '0';
+
+    top.append(lbl, numInput);
+    row.appendChild(top);
+
+    const sMin = schema.sliderMin ?? 0;
+    const sMax = schema.sliderMax ?? Math.max(1, value * 2);
+
+    const rangeInput = document.createElement('input');
+    rangeInput.type = 'range';
+    rangeInput.className = 'insp-range';
+    rangeInput.min = String(sMin);
+    rangeInput.max = String(sMax);
+    rangeInput.step = String(schema.step ?? (schema.type === 'integer' ? 1 : 0.01));
+    rangeInput.value = String(Math.min(sMax, Math.max(sMin, value)));
+
+    rangeInput.addEventListener('input', () => {
+      const n = Number(rangeInput.value);
+      numInput.value = Number(n.toFixed(decimals)).toString();
       onChange(n);
     });
 
+    numInput.addEventListener('input', () => {
+      if (numInput.value.trim() === '' || numInput.value === '-') return;
+      let n = Number(numInput.value);
+      if (!Number.isFinite(n)) return;
+      if (schema.clampMin !== undefined && n < schema.clampMin) n = schema.clampMin;
+      if (schema.clampMax !== undefined && n > schema.clampMax) n = schema.clampMax;
+      if (schema.type === 'integer') n = Math.round(n);
+      rangeInput.value = String(Math.min(sMax, Math.max(sMin, n)));
+      onChange(n);
+    });
+
+    numInput.addEventListener('blur', () => {
+      let n = Number(numInput.value);
+      if (!Number.isFinite(n)) n = Number(schema.defaultValue ?? 0);
+      if (schema.clampMin !== undefined && n < schema.clampMin) n = schema.clampMin;
+      if (schema.clampMax !== undefined && n > schema.clampMax) n = schema.clampMax;
+      if (schema.type === 'integer') n = Math.round(n);
+      numInput.value = Number(n.toFixed(decimals)).toString();
+      rangeInput.value = String(Math.min(sMax, Math.max(sMin, n)));
+      onChange(n);
+    });
+
+    const meta = document.createElement('div');
+    meta.className = 'insp-param-meta';
+    const clampTxt =
+      schema.clampMin !== undefined || schema.clampMax !== undefined
+        ? `UE clamp [${schema.clampMin ?? '-∞'}..${schema.clampMax ?? '+∞'}]`
+        : 'Uncapped numeric entry';
+    meta.textContent = `${schema.unrealPropertyPath} · ${clampTxt}`;
+
+    row.append(rangeInput, meta);
+    return row;
+  }
+
+  private makeTextControl(
+    label: string,
+    value: string,
+    hint: string,
+    onChange: (val: string) => void
+  ): HTMLElement {
+    const row = document.createElement('label');
+    row.className = 'insp-control';
+    const top = document.createElement('div');
+    top.className = 'insp-control-top';
+    const lbl = document.createElement('span');
+    lbl.textContent = label;
+    lbl.title = hint;
+    top.appendChild(lbl);
+
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'insp-text-input';
+    input.value = value;
+    input.addEventListener('input', () => onChange(input.value));
     row.append(top, input);
+    return row;
+  }
+
+  private makeVec3Control(
+    label: string,
+    vec: Vec3,
+    onChange: (next: Vec3) => void
+  ): HTMLElement {
+    const row = document.createElement('div');
+    row.className = 'insp-control';
+    const lbl = document.createElement('span');
+    lbl.textContent = label;
+    const grid = document.createElement('div');
+    grid.className = 'insp-vec3-grid';
+
+    const current: Vec3 = { x: vec.x ?? 0, y: vec.y ?? 0, z: vec.z ?? 0 };
+    (['x', 'y', 'z'] as const).forEach((axis) => {
+      const box = document.createElement('label');
+      box.className = 'insp-vec3-cell';
+      const ax = document.createElement('span');
+      ax.textContent = axis.toUpperCase();
+      const inp = document.createElement('input');
+      inp.type = 'number';
+      inp.step = 'any';
+      inp.className = 'insp-num-input';
+      inp.value = String(current[axis]);
+      inp.addEventListener('input', () => {
+        const n = Number(inp.value);
+        if (!Number.isFinite(n)) return;
+        current[axis] = n;
+        onChange({ ...current });
+      });
+      box.append(ax, inp);
+      grid.appendChild(box);
+    });
+
+    row.append(lbl, grid);
     return row;
   }
 

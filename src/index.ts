@@ -1,5 +1,7 @@
 import * as xb from 'xrblocks';
 import type {
+  GrowerNodeParams,
+  PointScatterNodeParams,
   PresetNodeParams,
   PVEGeneratedTree,
   PVEGraph,
@@ -15,6 +17,8 @@ import {
   getPresetById,
   PVE_PRESETS,
 } from './pve/presets';
+import { getNodeDefinition, isPinStreamCompatible } from './pve/nodeRegistry';
+import { migrateLegacy57PresetGraph } from './pve/migration';
 import { evaluatePVEGraph, topologicalSortNodes } from './pve/evaluator';
 import {
   exportTreeToGLB,
@@ -25,7 +29,10 @@ import {
 import { buildZipBlob } from './ue5/zipBuilder';
 import { generateUE5PluginFiles } from './ue5/pluginGenerator';
 import { TreeStudioScene } from './xr/TreeStudioScene';
-import { NodeGraphEditor } from './ui/NodeGraphEditor';
+import {
+  NodeGraphEditor,
+  type WireSpawnContext,
+} from './ui/NodeGraphEditor';
 import { StudioUI, type StudioViewTab } from './ui/StudioUI';
 
 class PVEStudioApp {
@@ -77,6 +84,7 @@ class PVEStudioApp {
       onExportGLB: () => void this.exportGLB(),
       onDownloadUE5Plugin: () => this.downloadUE5Plugin(),
       onEnterXR: () => void this.enterXR(),
+      onMigrateLegacy57: () => this.migrateLegacy57Graph(),
     });
 
     this.nodeGraphEditor = new NodeGraphEditor({
@@ -91,6 +99,8 @@ class PVEStudioApp {
         }
       },
       onAddNode: (type, pos) => this.addNode(type, pos),
+      onAddNodeAndConnect: (type, pos, wireCtx) =>
+        this.addNodeAndConnect(type, pos, wireCtx),
       onDuplicateNode: (nodeId) => this.duplicateNode(nodeId),
       onDeleteNode: (nodeId) => this.deleteNode(nodeId),
       onConnectPins: (fromNodeId, fromPinId, toNodeId, toPinId, stream) =>
@@ -98,6 +108,7 @@ class PVEStudioApp {
       onDeleteConnection: (connectionId) =>
         this.deleteConnection(connectionId),
       onAutoLayout: () => this.autoLayoutGraph(),
+      onMigrateLegacy57: () => this.migrateLegacy57Graph(),
     });
     this.ui.workspace.appendChild(this.nodeGraphEditor.element);
     this.bindKeyboardShortcuts();
@@ -108,9 +119,9 @@ class PVEStudioApp {
     options.enableSimulator = false;
     options.xrButton.enabled = false;
     options.reticles.enabled = true;
-    options.setAppTitle('PVE Studio — UE5 Procedural Vegetation');
+    options.setAppTitle('PVE Studio — UE 5.9.0 Procedural Vegetation');
     options.setAppDescription(
-      'Node-based Procedural Vegetation Editor & UE5.5-5.8 C++ Importer'
+      'Node-based Procedural Vegetation Editor & Unreal Engine 5.9.0 Source Importer Plugin'
     );
 
     xb.add(this.sceneScript);
@@ -161,6 +172,7 @@ class PVEStudioApp {
 
       if (e.code === 'Escape') {
         this.ui.toggleShortcutsWindow(false);
+        this.nodeGraphEditor.closeNodePicker();
         return;
       }
 
@@ -179,7 +191,12 @@ class PVEStudioApp {
         if (e.code === 'KeyB' && !mod && !e.altKey) {
           e.preventDefault();
           const node = this.graph.nodes.find((n) => n.id === this.selectedNodeId);
-          if (node && node.type !== 'preset' && node.type !== 'output') {
+          if (
+            node &&
+            node.type !== 'preset' &&
+            node.type !== 'output' &&
+            node.type !== 'export'
+          ) {
             this.toggleNodeEnabled(node.id, !node.enabled);
           }
           return;
@@ -257,11 +274,54 @@ class PVEStudioApp {
     this.ui.showToast(`Added ${newNode.title} node`);
   }
 
+  private addNodeAndConnect(
+    type: PVENodeType,
+    pos: { x: number; y: number },
+    wireCtx: WireSpawnContext
+  ): void {
+    const newNode = createPVENode(type, pos);
+    this.graph.nodes.push(newNode);
+    this.selectedNodeId = newNode.id;
+
+    if (wireCtx.direction === 'fromOutput') {
+      const targetPin = newNode.inputs.find((p) =>
+        isPinStreamCompatible(wireCtx.stream, p.stream)
+      );
+      if (targetPin) {
+        this.connectPins(
+          wireCtx.nodeId,
+          wireCtx.pinId,
+          newNode.id,
+          targetPin.id,
+          wireCtx.stream
+        );
+        return;
+      }
+    } else {
+      const srcPin = newNode.outputs.find((p) =>
+        isPinStreamCompatible(p.stream, wireCtx.stream)
+      );
+      if (srcPin) {
+        this.connectPins(
+          newNode.id,
+          srcPin.id,
+          wireCtx.nodeId,
+          wireCtx.pinId,
+          srcPin.stream
+        );
+        return;
+      }
+    }
+
+    this.reevaluate(true);
+    this.ui.showToast(`Added ${newNode.title} node`);
+  }
+
   private duplicateNode(nodeId: string): void {
     const src = this.graph.nodes.find((n) => n.id === nodeId);
     if (!src) return;
-    if (src.type === 'preset' || src.type === 'output') {
-      this.ui.showToast('Preset and Output nodes cannot be duplicated.');
+    if (src.type === 'export' || src.type === 'output') {
+      this.ui.showToast('Export / Output sink nodes cannot be duplicated.');
       return;
     }
     const copy = JSON.parse(JSON.stringify(src)) as PVENode;
@@ -279,8 +339,11 @@ class PVEStudioApp {
     const idx = this.graph.nodes.findIndex((n) => n.id === nodeId);
     if (idx < 0) return;
     const node = this.graph.nodes[idx];
-    if (node.type === 'preset' || node.type === 'output') {
-      this.ui.showToast('Preset and Output nodes are required endpoints.');
+    const sinkCount = this.graph.nodes.filter(
+      (n) => n.type === 'export' || n.type === 'output'
+    ).length;
+    if ((node.type === 'export' || node.type === 'output') && sinkCount <= 1) {
+      this.ui.showToast('Graph must retain at least one Export / Output node.');
       return;
     }
     this.graph.nodes.splice(idx, 1);
@@ -288,7 +351,10 @@ class PVEStudioApp {
       (c) => c.fromNodeId !== nodeId && c.toNodeId !== nodeId
     );
     if (this.selectedNodeId === nodeId) {
-      this.selectedNodeId = this.graph.nodes[0]?.id ?? '';
+      this.selectedNodeId =
+        this.graph.nodes.find((n) => n.type === 'grower')?.id ??
+        this.graph.nodes[0]?.id ??
+        '';
     }
     this.reevaluate(true);
     this.ui.showToast(`Deleted ${node.title}`);
@@ -327,10 +393,37 @@ class PVEStudioApp {
       this.ui.showToast('Cycle detected — connection blocked.');
       return;
     }
-    // Single incoming link per input pin
-    this.graph.connections = this.graph.connections.filter(
-      (c) => !(c.toNodeId === toNodeId && c.toPinId === toPinId)
-    );
+
+    const toNode = this.graph.nodes.find((n) => n.id === toNodeId);
+    const toPin = toNode?.inputs.find((p) => p.id === toPinId);
+    const regPin = toNode
+      ? getNodeDefinition(toNode.type).inputs.find((p) => p.id === toPinId)
+      : undefined;
+    const isMulti = (toPin?.cardinality ?? regPin?.cardinality) === 'multi';
+
+    if (toPin && !isPinStreamCompatible(stream, toPin.stream)) {
+      this.ui.showToast(`Incompatible streams: ${stream} -> ${toPin.stream}`);
+      return;
+    }
+
+    if (isMulti) {
+      // Remove only identical duplicate connection
+      this.graph.connections = this.graph.connections.filter(
+        (c) =>
+          !(
+            c.fromNodeId === fromNodeId &&
+            c.fromPinId === fromPinId &&
+            c.toNodeId === toNodeId &&
+            c.toPinId === toPinId
+          )
+      );
+    } else {
+      // Single incoming link per single-cardinality input pin
+      this.graph.connections = this.graph.connections.filter(
+        (c) => !(c.toNodeId === toNodeId && c.toPinId === toPinId)
+      );
+    }
+
     this.graph.connections.push({
       id: `c_${Date.now().toString(36).slice(-4)}_${Math.floor(
         Math.random() * 900 + 100
@@ -379,14 +472,32 @@ class PVEStudioApp {
 
     for (const [col, nodes] of colBuckets.entries()) {
       nodes.forEach((n, rowIdx) => {
-        n.position.x = 40 + col * 260;
-        n.position.y = 70 + rowIdx * 175;
+        n.position.x = 40 + col * 270;
+        n.position.y = 70 + rowIdx * 185;
       });
     }
 
     this.reevaluate(true);
     this.nodeGraphEditor.fitToView();
     this.ui.showToast('Auto-arranged PVE node graph');
+  }
+
+  private migrateLegacy57Graph(): void {
+    const res = migrateLegacy57PresetGraph(this.graph);
+    this.graph = res.graph;
+    if (!this.graph.nodes.some((n) => n.id === this.selectedNodeId)) {
+      this.selectedNodeId =
+        this.graph.nodes.find((n) => n.type === 'grower')?.id ??
+        this.graph.nodes[0]?.id ??
+        '';
+    }
+    this.reevaluate(true);
+    this.sceneScript.setCameraPreset('hero');
+    this.ui.showToast(
+      res.migrated
+        ? `Migrated ${res.notes.length} legacy 5.7 node(s) to UE 5.9.0.`
+        : 'Graph is already UE 5.9.0 compatible.'
+    );
   }
 
   private async detectXRSupport(): Promise<void> {
@@ -421,7 +532,8 @@ class PVEStudioApp {
       this.nodeGraphEditor.render(
         this.graph,
         this.selectedNodeId,
-        this.generatedTree.stats.nodeMetrics
+        this.generatedTree.stats.nodeMetrics,
+        this.generatedTree.validation
       );
     } else {
       this.nodeGraphEditor.updateMetrics(this.generatedTree.stats.nodeMetrics);
@@ -440,17 +552,23 @@ class PVEStudioApp {
     root.dataset.connCount = String(this.graph.connections.length);
     root.dataset.bones = String(this.generatedTree.stats.totalBones);
     root.dataset.triangles = String(this.generatedTree.stats.totalTriangles);
+    root.dataset.validationValid = String(
+      this.generatedTree.validation?.valid ?? true
+    );
   }
 
   private loadPreset(presetId: string): void {
     const preset = getPresetById(presetId);
     this.graph = cloneGraph(preset.graph);
     if (!this.graph.nodes.some((n) => n.id === this.selectedNodeId)) {
-      this.selectedNodeId = 'n_grower';
+      this.selectedNodeId =
+        this.graph.nodes.find((n) => n.type === 'grower')?.id ??
+        this.graph.nodes[0]?.id ??
+        '';
     }
     this.reevaluate(true);
     this.sceneScript.setCameraPreset('hero');
-    this.ui.showToast(`Loaded Megaplants preset: ${preset.name}`);
+    this.ui.showToast(`Loaded preset: ${preset.name}`);
   }
 
   private cyclePreset(): void {
@@ -464,6 +582,13 @@ class PVEStudioApp {
     const presetNode = this.graph.nodes.find((n) => n.type === 'preset');
     if (presetNode) {
       (presetNode.params as PresetNodeParams).seed = nextSeed;
+    }
+    for (const n of this.graph.nodes) {
+      if (n.type === 'grower') {
+        (n.params as GrowerNodeParams).seed = nextSeed;
+      } else if (n.type === 'pointScatter') {
+        (n.params as PointScatterNodeParams).seed = nextSeed;
+      }
     }
     this.reevaluate(false);
     this.ui.showToast(`Regenerated seed #${nextSeed}`);
@@ -495,6 +620,7 @@ class PVEStudioApp {
     this.sceneScript.applyTree(this.generatedTree);
     this.nodeGraphEditor.updateMetrics(this.generatedTree.stats.nodeMetrics);
     this.syncRootAttributes();
+
     // Refresh live metrics without rebuilding active input elements mid-drag
     const metricEls = this.ui.root.querySelectorAll('.metric-value');
     const s = this.generatedTree.stats;
@@ -509,6 +635,12 @@ class PVEStudioApp {
     metricEls.forEach((el, idx) => {
       if (vals[idx] !== undefined) el.textContent = vals[idx];
     });
+
+    const inspSummary = this.ui.root.querySelector('.node-inspection-summary');
+    const insp = this.generatedTree.nodeInspections?.[nodeId];
+    if (inspSummary && insp) {
+      inspSummary.textContent = insp.summary;
+    }
   }
 
   private toggleNodeEnabled(nodeId: string, enabled: boolean): void {
@@ -538,7 +670,7 @@ class PVEStudioApp {
       new Blob([json], { type: 'application/json' }),
       filename
     );
-    this.ui.showToast(`Exported ${filename} (UE5 Z-Up cm)`);
+    this.ui.showToast(`Exported ${filename} (UE 5.9.0 Z-Up cm)`);
   }
 
   private async importPVEFile(file: File): Promise<void> {
@@ -546,10 +678,14 @@ class PVEStudioApp {
       const text = await file.text();
       const importedGraph = parsePVEFile(text);
       this.graph = cloneGraph(importedGraph);
-      this.selectedNodeId = this.graph.nodes[1]?.id ?? this.graph.nodes[0].id;
+      this.selectedNodeId =
+        this.graph.nodes.find((n) => n.type === 'grower')?.id ??
+        this.graph.nodes[1]?.id ??
+        this.graph.nodes[0]?.id ??
+        '';
       this.reevaluate(true);
       this.sceneScript.setCameraPreset('hero');
-      this.ui.showToast(`Imported ${file.name}`);
+      this.ui.showToast(`Imported ${file.name} (UE 5.9.0 migrated)`);
     } catch (error) {
       this.ui.showToast(
         error instanceof Error ? error.message : 'Failed to parse .pve file.'
@@ -570,9 +706,9 @@ class PVEStudioApp {
     const zipBlob = buildZipBlob(
       files.map((f) => ({ path: f.path, content: f.content }))
     );
-    triggerBlobDownload(zipBlob, 'PVEStudioImporter_UE5_Plugin.zip');
+    triggerBlobDownload(zipBlob, 'PVEStudioImporter_UE5_9_Plugin.zip');
     this.ui.showToast(
-      `Downloaded PVEStudioImporter_UE5_Plugin.zip (${files.length} files)`
+      `Downloaded PVEStudioImporter_UE5_9_Plugin.zip (${files.length} files — no Visual Studio build required)`
     );
   }
 }

@@ -91,6 +91,7 @@ export class TreeStudioScene extends xb.Script {
   private softwareLoopTimer: number | null = null;
   private disposed = false;
   private hasFramedInitialTree = false;
+  private lastFramedHeight = 0;
 
   constructor(private callbacks: TreeStudioSceneCallbacks) {
     super();
@@ -129,6 +130,8 @@ export class TreeStudioScene extends xb.Script {
     this.add(this.scaleRef.group);
 
     camera.fov = 45;
+    camera.near = 0.05;
+    camera.far = 3500;
     camera.updateProjectionMatrix();
     this.syncYawPitchFromPositions();
     this.applyCameraTransform(camera);
@@ -162,7 +165,7 @@ export class TreeStudioScene extends xb.Script {
   private syncYawPitchFromPositions(): void {
     const dir = new THREE.Vector3().subVectors(this.camTarget, this.camPos);
     const len = dir.length();
-    this.orbitDist = Math.max(0.6, len || 4.5);
+    this.orbitDist = THREE.MathUtils.clamp(len || 4.5, 0.25, 4000);
     if (len > 1e-5) {
       dir.divideScalar(len);
       this.pitch = THREE.MathUtils.clamp(
@@ -236,8 +239,8 @@ export class TreeStudioScene extends xb.Script {
         const dollyScale = 1 + (dx - dy) * 0.004;
         this.orbitDist = THREE.MathUtils.clamp(
           this.orbitDist * dollyScale,
-          0.7,
-          30
+          0.25,
+          4000
         );
         const fwd = this.getForwardVector();
         this.camPos.copy(this.camTarget).addScaledVector(fwd, -this.orbitDist);
@@ -291,8 +294,8 @@ export class TreeStudioScene extends xb.Script {
       const zoomFactor = 1 + Math.sign(e.deltaY) * 0.11;
       this.orbitDist = THREE.MathUtils.clamp(
         this.orbitDist * zoomFactor,
-        0.7,
-        30
+        0.25,
+        4000
       );
       const fwd = this.getForwardVector();
       this.camPos.copy(this.camTarget).addScaledVector(fwd, -this.orbitDist);
@@ -559,10 +562,27 @@ export class TreeStudioScene extends xb.Script {
       windUniforms: this.windUniforms,
     });
     this.treeAnchor.add(this.builtTree.rootGroup);
+    const treeH = Math.max(0.2, tree.stats.treeHeightMeters || 4.0);
+    this.envRig?.updateShadowBounds(treeH);
 
-    if (!this.hasFramedInitialTree) {
+    const camera = xb.core.camera as THREE.PerspectiveCamera | undefined;
+    if (camera) {
+      const targetFar = Math.max(3500, treeH * 45);
+      const targetNear = treeH > 20 ? 0.15 : 0.03;
+      if (camera.far !== targetFar || camera.near !== targetNear) {
+        camera.near = targetNear;
+        camera.far = targetFar;
+        camera.updateProjectionMatrix();
+      }
+    }
+
+    const heightRatio =
+      this.lastFramedHeight > 0 ? treeH / this.lastFramedHeight : 1;
+    if (!this.hasFramedInitialTree || heightRatio > 1.35 || heightRatio < 0.7) {
+      const immediate = !this.hasFramedInitialTree;
       this.hasFramedInitialTree = true;
-      this.setCameraPreset('hero', true);
+      this.lastFramedHeight = treeH;
+      this.setCameraPreset('hero', immediate);
     }
 
     if (this.spatialSpeciesText && this.spatialStatsText) {
@@ -643,24 +663,37 @@ export class TreeStudioScene extends xb.Script {
   }
 
   setCameraPreset(preset: CameraPresetId, immediate = false) {
-    const h = this.latestTree?.stats.treeHeightMeters || 4.0;
+    const h = Math.max(0.2, this.latestTree?.stats.treeHeightMeters || 4.0);
+    this.lastFramedHeight = h;
     const spread = Math.max(
-      2.2,
-      this.latestTree?.stats.canopyDiameterMeters || 3.2
+      0.4,
+      this.latestTree?.stats.canopyDiameterMeters || h * 0.8
     );
-    const dist = Math.max(h * 1.24, spread * 1.38);
+    const dist = Math.max(0.75, h * 1.38, spread * 1.48);
+
+    const camera = xb.core.camera as THREE.PerspectiveCamera | undefined;
+    if (camera) {
+      const targetFar = Math.max(3500, dist * 40);
+      const targetNear = h > 20 ? 0.15 : 0.03;
+      if (camera.far !== targetFar || camera.near !== targetNear) {
+        camera.near = targetNear;
+        camera.far = targetFar;
+        camera.updateProjectionMatrix();
+      }
+    }
 
     if (preset === 'hero') {
-      this.camGoalPos.set(dist * 0.72, h * 0.56, dist * 0.94);
-      this.camGoalTarget.set(0, h * 0.48, 0);
+      this.camGoalPos.set(dist * 0.72, h * 0.54, dist * 0.94);
+      this.camGoalTarget.set(0, h * 0.47, 0);
     } else if (preset === 'crown') {
       this.camGoalPos.set(dist * 0.58, h * 0.82, dist * 0.68);
       this.camGoalTarget.set(0, h * 0.68, 0);
     } else if (preset === 'trunk') {
-      this.camGoalPos.set(1.35, 0.8, 1.55);
-      this.camGoalTarget.set(0, 0.65, 0);
+      const trunkDist = Math.max(0.45, Math.min(4.5, h * 0.35));
+      this.camGoalPos.set(trunkDist * 0.8, Math.max(0.15, h * 0.22), trunkDist);
+      this.camGoalTarget.set(0, Math.max(0.12, h * 0.18), 0);
     } else if (preset === 'top') {
-      this.camGoalPos.set(0.01, h * 1.65 + 2.4, 0.01);
+      this.camGoalPos.set(0.01, h * 1.65 + Math.max(0.4, h * 0.35), 0.01);
       this.camGoalTarget.set(0, h * 0.45, 0);
     }
 

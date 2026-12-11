@@ -8,6 +8,7 @@ export interface StudioEnvironmentRig {
   hemiLight: THREE.HemisphereLight;
   rimLight: THREE.DirectionalLight;
   applyMood: (mood: StudioLightingMood, scene: THREE.Scene) => void;
+  updateShadowBounds: (treeHeightMeters: number) => void;
   dispose: () => void;
 }
 
@@ -15,7 +16,6 @@ const MOOD_PRESETS: Record<
   StudioLightingMood,
   {
     bgHex: number;
-    fogDensity: number;
     keyColor: number;
     keyIntensity: number;
     keyPos: [number, number, number];
@@ -29,7 +29,6 @@ const MOOD_PRESETS: Record<
 > = {
   studio: {
     bgHex: 0x161a1d,
-    fogDensity: 0.032,
     keyColor: 0xfff3de,
     keyIntensity: 2.35,
     keyPos: [5.5, 8.5, 4.5],
@@ -42,7 +41,6 @@ const MOOD_PRESETS: Record<
   },
   overcast: {
     bgHex: 0x252d33,
-    fogDensity: 0.04,
     keyColor: 0xe6f0fa,
     keyIntensity: 1.65,
     keyPos: [3.5, 9.0, 4.0],
@@ -55,7 +53,6 @@ const MOOD_PRESETS: Record<
   },
   golden: {
     bgHex: 0x1c1816,
-    fogDensity: 0.034,
     keyColor: 0xffb86b,
     keyIntensity: 2.85,
     keyPos: [7.5, 3.8, 3.2],
@@ -68,7 +65,6 @@ const MOOD_PRESETS: Record<
   },
   autumn: {
     bgHex: 0x1a1715,
-    fogDensity: 0.036,
     keyColor: 0xffd7a8,
     keyIntensity: 2.2,
     keyPos: [5.0, 6.2, 5.0],
@@ -110,7 +106,7 @@ function createSoilPlinthTexture(): THREE.CanvasTexture {
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(6, 6);
+  tex.repeat.set(60, 60);
   return tex;
 }
 
@@ -180,12 +176,12 @@ export function createStudioEnvironment(
   rimLight.position.set(-5.0, 4.5, -5.5);
   group.add(rimLight);
 
-  // Grounded studio terrain plinth (smoothly fading into fog)
+  // Grounded studio terrain floor (fog-free for full visibility of 0.1m to 100m+ flora)
   const soilTex = createSoilPlinthTexture();
   soilTex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
   disposables.push(soilTex);
 
-  const groundGeo = new THREE.CircleGeometry(28, 64);
+  const groundGeo = new THREE.CircleGeometry(400, 64);
   groundGeo.rotateX(-Math.PI / 2);
   const groundMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
@@ -231,13 +227,42 @@ export function createStudioEnvironment(
   group.add(contactShadow);
   disposables.push(shadowTex, shadowGeo, shadowMat);
 
+  let currentMood: StudioLightingMood = 'studio';
+  let currentHeightScale = 1;
+
+  const updateShadowBounds = (treeHeightMeters: number) => {
+    const h = Math.max(1.5, treeHeightMeters);
+    currentHeightScale = Math.max(1, h / 6);
+    const basePos = MOOD_PRESETS[currentMood].keyPos;
+    keyLight.position.set(
+      basePos[0] * currentHeightScale,
+      basePos[1] * currentHeightScale,
+      basePos[2] * currentHeightScale
+    );
+    if (!isSoftwareGl) {
+      const halfSpan = Math.max(5.5, h * 0.85);
+      keyLight.shadow.camera.near = 0.5;
+      keyLight.shadow.camera.far = Math.max(30, h * 4.5);
+      keyLight.shadow.camera.left = -halfSpan;
+      keyLight.shadow.camera.right = halfSpan;
+      keyLight.shadow.camera.top = halfSpan;
+      keyLight.shadow.camera.bottom = -halfSpan;
+      keyLight.shadow.camera.updateProjectionMatrix();
+    }
+  };
+
   const applyMood = (mood: StudioLightingMood, targetScene: THREE.Scene) => {
+    currentMood = mood;
     const p = MOOD_PRESETS[mood];
     targetScene.background = new THREE.Color(p.bgHex);
-    targetScene.fog = new THREE.FogExp2(p.bgHex, p.fogDensity);
+    targetScene.fog = null;
     keyLight.color.setHex(p.keyColor);
     keyLight.intensity = p.keyIntensity;
-    keyLight.position.set(...p.keyPos);
+    keyLight.position.set(
+      p.keyPos[0] * currentHeightScale,
+      p.keyPos[1] * currentHeightScale,
+      p.keyPos[2] * currentHeightScale
+    );
     hemiLight.color.setHex(p.hemiSky);
     hemiLight.groundColor.setHex(p.hemiGround);
     hemiLight.intensity = p.hemiIntensity;
@@ -254,6 +279,7 @@ export function createStudioEnvironment(
     hemiLight,
     rimLight,
     applyMood,
+    updateShadowBounds,
     dispose: () => {
       for (const d of disposables) d.dispose();
     },

@@ -4,13 +4,33 @@ import type {
   PVENode,
   PVENodeType,
   PVEPinStreamType,
+  PVEValidationResult,
 } from '../types/pve';
+import {
+  getNodeDefinition,
+  getStreamLabel,
+  isPinStreamCompatible,
+  queryNodePickerEntries,
+  type PVENodeDefinition,
+} from '../pve/nodeRegistry';
+
+export interface WireSpawnContext {
+  direction: 'fromOutput' | 'fromInput';
+  nodeId: string;
+  pinId: string;
+  stream: PVEPinStreamType;
+}
 
 export interface NodeGraphEditorCallbacks {
   onSelectNode: (nodeId: string) => void;
   onToggleNodeEnabled: (nodeId: string, enabled: boolean) => void;
   onMoveNode: (nodeId: string, x: number, y: number) => void;
   onAddNode: (type: PVENodeType, position: { x: number; y: number }) => void;
+  onAddNodeAndConnect?: (
+    type: PVENodeType,
+    position: { x: number; y: number },
+    wireCtx: WireSpawnContext
+  ) => void;
   onDuplicateNode: (nodeId: string) => void;
   onDeleteNode: (nodeId: string) => void;
   onConnectPins: (
@@ -22,19 +42,27 @@ export interface NodeGraphEditorCallbacks {
   ) => void;
   onDeleteConnection: (connectionId: string) => void;
   onAutoLayout: () => void;
+  onMigrateLegacy57?: () => void;
 }
 
-const NODE_WIDTH = 208;
-const NODE_HEADER_HEIGHT = 40;
-const PIN_ROW_START_Y = 58;
+const NODE_WIDTH = 220;
+const NODE_HEADER_HEIGHT = 44;
+const PIN_ROW_START_Y = 62;
 const PIN_ROW_HEIGHT = 22;
 
 const STREAM_COLORS: Record<PVEPinStreamType, string> = {
   recipe: '#38bdf8',
+  pcgPoints: '#22d3ee',
+  growthData: '#34d399',
   skeleton: '#34d399',
-  mesh: '#fbbf24',
+  graftPalette: '#f97316',
   foliagePalette: '#a78bfa',
   foliageInstances: '#4ade80',
+  mesh: '#fbbf24',
+  plantProfile: '#fb7185',
+  trunkTexture: '#d97706',
+  settings: '#c084fc',
+  growerParams: '#60a5fa',
   output: '#f472b6',
 };
 
@@ -45,21 +73,23 @@ const CATEGORY_CLASS: Record<PVENode['category'], string> = {
   Mesh: 'cat-mesh',
   Foliage: 'cat-foliage',
   Output: 'cat-output',
+  Settings: 'cat-settings',
+  Utility: 'cat-utility',
+  Debug: 'cat-debug',
+  Deprecated: 'cat-deprecated',
 };
 
-const ADDABLE_NODE_TYPES: { type: PVENodeType; label: string; group: string }[] = [
-  { type: 'twist', label: 'Twist & Noise', group: 'Modifier' },
-  { type: 'scale', label: 'PVE Scale', group: 'Modifier' },
-  { type: 'gravity', label: 'PVE Gravity', group: 'Modifier' },
-  { type: 'carve', label: 'PVE Carve', group: 'Modifier' },
-  { type: 'grafter', label: 'Graft Distributor', group: 'Growth' },
-  { type: 'grower', label: 'PVE Grower', group: 'Growth' },
-  { type: 'meshBuilder', label: 'Mesh Builder', group: 'Mesh' },
-  { type: 'foliagePalette', label: 'Foliage Palette', group: 'Foliage' },
-  { type: 'foliageDistributor', label: 'Foliage Distributor', group: 'Foliage' },
-];
-
-const PROTECTED_TYPES = new Set<PVENodeType>(['preset', 'output']);
+function getExecBadgeLabel(def: PVENodeDefinition): { text: string; cls: string } {
+  if (def.visibility === 'Deprecated') return { text: '5.7 Dep', cls: 'exec-dep' };
+  if (def.visibility === 'DebugOnly') return { text: 'Debug', cls: 'exec-dbg' };
+  if (def.visibility === 'StudioCompatibility' && !def.executionSupport.mappedToUnreal) {
+    return { text: 'Studio', cls: 'exec-studio' };
+  }
+  if (def.executionSupport.referenceOnly) {
+    return { text: 'UE5 Ref', cls: 'exec-ref' };
+  }
+  return { text: 'UE5+Web', cls: 'exec-full' };
+}
 
 export class NodeGraphEditor {
   readonly element: HTMLElement;
@@ -69,13 +99,24 @@ export class NodeGraphEditor {
   private previewPathEl: SVGPathElement;
   private nodesLayerEl: HTMLElement;
   private zoomLabelEl: HTMLElement;
-  private addNodeSelect: HTMLSelectElement;
-  private contextMenuEl: HTMLElement;
+  private validationBarEl: HTMLElement;
+
+  // Searchable, pin-filtered Node Picker popover
+  private pickerEl: HTMLElement;
+  private pickerTitleEl: HTMLElement;
+  private pickerSearchEl: HTMLInputElement;
+  private pickerListEl: HTMLElement;
+  private includeDebugChk!: HTMLInputElement;
+  private includeDeprecatedChk!: HTMLInputElement;
+  private pendingWireCtx: WireSpawnContext | null = null;
+  private pickerGraphX = 480;
+  private pickerGraphY = 220;
 
   private graph: PVEGraph | null = null;
   private selectedNodeId = 'n_grower';
   private selectedConnectionId: string | null = null;
   private nodeMetrics: Record<string, string> = {};
+  private validation: PVEValidationResult | null = null;
   private nodeEls = new Map<string, HTMLElement>();
 
   private panX = 24;
@@ -93,11 +134,14 @@ export class NodeGraphEditor {
 
   // Interactive pin wiring state
   private wiringFrom: {
+    direction: 'fromOutput' | 'fromInput';
     nodeId: string;
     pinId: string;
     stream: PVEPinStreamType;
     x: number;
     y: number;
+    startClientX: number;
+    startClientY: number;
   } | null = null;
 
   constructor(private callbacks: NodeGraphEditorCallbacks) {
@@ -111,23 +155,15 @@ export class NodeGraphEditor {
     const leftTools = document.createElement('div');
     leftTools.className = 'graph-toolbar-controls';
 
-    this.addNodeSelect = document.createElement('select');
-    this.addNodeSelect.className = 'studio-select graph-add-select';
-    this.addNodeSelect.setAttribute('aria-label', 'Select node type to add');
-    for (const item of ADDABLE_NODE_TYPES) {
-      const opt = document.createElement('option');
-      opt.value = item.type;
-      opt.textContent = `+ ${item.label} (${item.group})`;
-      this.addNodeSelect.appendChild(opt);
-    }
-
     const addBtn = document.createElement('button');
     addBtn.type = 'button';
     addBtn.className = 'studio-btn studio-btn-sm studio-btn-primary';
-    addBtn.textContent = 'Add Node';
-    addBtn.addEventListener('click', () => {
+    addBtn.textContent = '+ Add Node…';
+    addBtn.title = 'Open searchable UE 5.9 Node Picker (or Right-Click canvas)';
+    addBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
       const center = this.getViewportCenterGraphCoords();
-      this.callbacks.onAddNode(this.addNodeSelect.value as PVENodeType, center);
+      this.openNodePicker(16, 12, center.x, center.y, null);
     });
 
     const dupBtn = document.createElement('button');
@@ -150,7 +186,7 @@ export class NodeGraphEditor {
     layoutBtn.textContent = 'Auto Layout';
     layoutBtn.addEventListener('click', () => this.callbacks.onAutoLayout());
 
-    leftTools.append(this.addNodeSelect, addBtn, dupBtn, delBtn, layoutBtn);
+    leftTools.append(addBtn, dupBtn, delBtn, layoutBtn);
 
     const rightControls = document.createElement('div');
     rightControls.className = 'graph-toolbar-controls';
@@ -182,6 +218,10 @@ export class NodeGraphEditor {
     rightControls.append(zoomOutBtn, this.zoomLabelEl, zoomInBtn, fitBtn);
     toolbar.append(leftTools, rightControls);
 
+    // Validation & Legacy Migration bar
+    this.validationBarEl = document.createElement('div');
+    this.validationBarEl.className = 'graph-validation-bar';
+
     this.viewportEl = document.createElement('div');
     this.viewportEl.className = 'graph-viewport';
 
@@ -190,8 +230,8 @@ export class NodeGraphEditor {
 
     this.svgEl = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     this.svgEl.setAttribute('class', 'graph-wires-svg');
-    this.svgEl.setAttribute('width', '2800');
-    this.svgEl.setAttribute('height', '1600');
+    this.svgEl.setAttribute('width', '3200');
+    this.svgEl.setAttribute('height', '1800');
 
     this.previewPathEl = document.createElementNS(
       'http://www.w3.org/2000/svg',
@@ -209,18 +249,24 @@ export class NodeGraphEditor {
     this.stageEl.append(this.svgEl, this.nodesLayerEl);
     this.viewportEl.append(this.stageEl);
 
-    // UE5 Right-Click Context Menu for spawning nodes at cursor
-    this.contextMenuEl = this.buildContextMenu();
-    this.viewportEl.appendChild(this.contextMenuEl);
+    // Searchable & pin-filtered Node Picker popover
+    const picker = this.buildNodePicker();
+    this.pickerEl = picker.el;
+    this.pickerTitleEl = picker.titleEl;
+    this.pickerSearchEl = picker.searchEl;
+    this.pickerListEl = picker.listEl;
+    this.viewportEl.appendChild(this.pickerEl);
 
     const legend = document.createElement('div');
     legend.className = 'graph-legend';
     const streams: { label: string; stream: PVEPinStreamType }[] = [
-      { label: 'Recipe', stream: 'recipe' },
-      { label: 'Skeleton', stream: 'skeleton' },
-      { label: 'Swept Mesh', stream: 'mesh' },
+      { label: 'GrowthData / Skeleton', stream: 'growthData' },
+      { label: 'Mesh', stream: 'mesh' },
+      { label: 'PCG Points', stream: 'pcgPoints' },
+      { label: 'Graft Palette', stream: 'graftPalette' },
       { label: 'Foliage Palette', stream: 'foliagePalette' },
       { label: 'Foliage Instances', stream: 'foliageInstances' },
+      { label: 'Typed Settings', stream: 'settings' },
     ];
     for (const item of streams) {
       const chip = document.createElement('span');
@@ -236,49 +282,184 @@ export class NodeGraphEditor {
     const hintSpan = document.createElement('span');
     hintSpan.className = 'graph-legend-hint';
     hintSpan.textContent =
-      'RMB: Context Menu / Pan · Drag Pin→Pin: Wire · Alt+Click Pin/Wire: Break Link · Del: Remove · Ctrl+D: Duplicate';
+      'RMB / Drop Wire on Empty Canvas: Node Picker · Alt+Click Pin/Wire: Break · Del: Remove · B: Bypass';
     legend.appendChild(hintSpan);
 
-    this.element.append(toolbar, this.viewportEl, legend);
+    this.element.append(toolbar, this.validationBarEl, this.viewportEl, legend);
     this.bindPointerEvents();
     this.applyTransform();
   }
 
-  private buildContextMenu(): HTMLElement {
-    const menu = document.createElement('div');
-    menu.className = 'graph-context-menu hidden';
-    menu.setAttribute('role', 'menu');
+  private buildNodePicker(): {
+    el: HTMLElement;
+    titleEl: HTMLElement;
+    searchEl: HTMLInputElement;
+    listEl: HTMLElement;
+  } {
+    const el = document.createElement('div');
+    el.className = 'node-picker-popover hidden';
+    el.setAttribute('role', 'dialog');
+    el.setAttribute('aria-label', 'UE 5.9 Node Picker');
 
     const hdr = document.createElement('div');
-    hdr.className = 'graph-context-header';
-    hdr.textContent = 'Add PVE Node';
-    menu.appendChild(hdr);
+    hdr.className = 'node-picker-header';
+    const titleEl = document.createElement('span');
+    titleEl.className = 'node-picker-title';
+    titleEl.textContent = 'Add UE 5.9 PVE Node';
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'studio-btn studio-btn-sm';
+    closeBtn.textContent = '×';
+    closeBtn.addEventListener('click', () => this.closeNodePicker());
+    hdr.append(titleEl, closeBtn);
 
-    for (const item of ADDABLE_NODE_TYPES) {
+    const searchEl = document.createElement('input');
+    searchEl.type = 'search';
+    searchEl.className = 'node-picker-search';
+    searchEl.placeholder = 'Search 53 PVE nodes or UPV* class…';
+    searchEl.setAttribute('aria-label', 'Filter UE 5.9 nodes');
+    searchEl.addEventListener('input', () => this.populateNodePickerList());
+    searchEl.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        this.closeNodePicker();
+      } else if (e.key === 'Enter') {
+        const firstBtn = this.pickerListEl.querySelector<HTMLButtonElement>(
+          '.node-picker-item'
+        );
+        firstBtn?.click();
+      }
+    });
+
+    const flagsRow = document.createElement('div');
+    flagsRow.className = 'node-picker-flags';
+
+    const mkFlag = (labelText: string): { label: HTMLElement; chk: HTMLInputElement } => {
+      const label = document.createElement('label');
+      label.className = 'node-picker-flag';
+      const chk = document.createElement('input');
+      chk.type = 'checkbox';
+      chk.addEventListener('change', () => this.populateNodePickerList());
+      const span = document.createElement('span');
+      span.textContent = labelText;
+      label.append(chk, span);
+      return { label, chk };
+    };
+
+    const dbgFlag = mkFlag('Debug (4)');
+    const depFlag = mkFlag('Deprecated 5.7 (2)');
+    this.includeDebugChk = dbgFlag.chk;
+    this.includeDeprecatedChk = depFlag.chk;
+    flagsRow.append(dbgFlag.label, depFlag.label);
+
+    const listEl = document.createElement('div');
+    listEl.className = 'node-picker-list';
+
+    el.append(hdr, searchEl, flagsRow, listEl);
+    return { el, titleEl, searchEl, listEl };
+  }
+
+  private openNodePicker(
+    localX: number,
+    localY: number,
+    graphX: number,
+    graphY: number,
+    wireCtx: WireSpawnContext | null
+  ): void {
+    this.pendingWireCtx = wireCtx;
+    this.pickerGraphX = Math.round(graphX);
+    this.pickerGraphY = Math.round(graphY);
+    this.pickerSearchEl.value = '';
+
+    if (wireCtx) {
+      const streamLbl = getStreamLabel(wireCtx.stream);
+      this.pickerTitleEl.textContent =
+        wireCtx.direction === 'fromOutput'
+          ? `Compatible Receivers (${streamLbl})`
+          : `Compatible Sources (${streamLbl})`;
+    } else {
+      this.pickerTitleEl.textContent = 'Add UE 5.9 PVE Node';
+    }
+
+    const rect = this.viewportEl.getBoundingClientRect();
+    const maxLeft = Math.max(8, (rect.width || 600) - 310);
+    const maxTop = Math.max(8, (rect.height || 500) - 360);
+    this.pickerEl.style.left = `${Math.min(maxLeft, Math.max(8, localX))}px`;
+    this.pickerEl.style.top = `${Math.min(maxTop, Math.max(8, localY))}px`;
+    this.pickerEl.classList.remove('hidden');
+    this.populateNodePickerList();
+    requestAnimationFrame(() => this.pickerSearchEl.focus());
+  }
+
+  closeNodePicker(): void {
+    this.pickerEl.classList.add('hidden');
+    this.pendingWireCtx = null;
+  }
+
+  private populateNodePickerList(): void {
+    const entries = queryNodePickerEntries({
+      search: this.pickerSearchEl.value,
+      includeDebug: this.includeDebugChk.checked,
+      includeDeprecated: this.includeDeprecatedChk.checked,
+      filterCompatibleWithStream: this.pendingWireCtx?.stream,
+      filterDirection: this.pendingWireCtx?.direction,
+    });
+
+    this.pickerListEl.innerHTML = '';
+    if (entries.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'node-picker-empty';
+      empty.textContent = 'No matching UE 5.9 nodes.';
+      this.pickerListEl.appendChild(empty);
+      return;
+    }
+
+    for (const def of entries) {
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = 'graph-context-item';
-      btn.setAttribute('role', 'menuitem');
-      const nameSpan = document.createElement('span');
-      nameSpan.textContent = item.label;
-      const grpSpan = document.createElement('span');
-      grpSpan.className = 'graph-context-cat';
-      grpSpan.textContent = item.group;
-      btn.append(nameSpan, grpSpan);
+      btn.className = 'node-picker-item';
+      btn.dataset.nodeType = def.studioType;
+
+      const main = document.createElement('div');
+      main.className = 'node-picker-item-main';
+      const title = document.createElement('span');
+      title.className = 'node-picker-item-name';
+      title.textContent = def.displayName;
+      const cls = document.createElement('span');
+      cls.className = 'node-picker-item-class';
+      cls.textContent = def.unrealClass;
+      main.append(title, cls);
+
+      const meta = document.createElement('div');
+      meta.className = 'node-picker-item-meta';
+      const cat = document.createElement('span');
+      cat.className = 'graph-context-cat';
+      cat.textContent = def.category;
+      const exec = getExecBadgeLabel(def);
+      const badge = document.createElement('span');
+      badge.className = `exec-badge ${exec.cls}`;
+      badge.textContent = exec.text;
+      meta.append(cat, badge);
+
+      btn.append(main, meta);
       btn.addEventListener('click', () => {
-        const x = Number(menu.dataset.graphX || 480);
-        const y = Number(menu.dataset.graphY || 220);
-        menu.classList.add('hidden');
-        this.callbacks.onAddNode(item.type, { x, y });
+        const ctx = this.pendingWireCtx;
+        const pos = { x: this.pickerGraphX, y: this.pickerGraphY };
+        this.closeNodePicker();
+        if (ctx && this.callbacks.onAddNodeAndConnect) {
+          this.callbacks.onAddNodeAndConnect(def.studioType, pos, ctx);
+        } else {
+          this.callbacks.onAddNode(def.studioType, pos);
+        }
       });
-      menu.appendChild(btn);
+
+      this.pickerListEl.appendChild(btn);
     }
-    return menu;
   }
 
   setVisible(visible: boolean): void {
     this.element.classList.toggle('hidden', !visible);
-    this.contextMenuEl.classList.add('hidden');
+    this.closeNodePicker();
     if (visible) {
       this.fitToView();
     }
@@ -309,22 +490,115 @@ export class NodeGraphEditor {
   render(
     graph: PVEGraph,
     selectedNodeId: string,
-    nodeMetrics: Record<string, string>
+    nodeMetrics: Record<string, string>,
+    validation?: PVEValidationResult
   ): void {
     this.graph = graph;
     this.selectedNodeId = selectedNodeId;
     this.nodeMetrics = nodeMetrics;
+    if (validation !== undefined) {
+      this.validation = validation;
+    }
+
+    this.renderValidationBar();
 
     this.nodesLayerEl.innerHTML = '';
     this.nodeEls.clear();
 
+    const errorNodeIds = new Set(
+      (this.validation?.errors ?? []).map((i) => i.nodeId).filter(Boolean)
+    );
+    const warnNodeIds = new Set(
+      (this.validation?.warnings ?? []).map((i) => i.nodeId).filter(Boolean)
+    );
+    const sinkCount = graph.nodes.filter(
+      (n) => n.type === 'export' || n.type === 'output'
+    ).length;
+
     for (const node of graph.nodes) {
-      const card = this.createNodeElement(node);
+      const isSoleSink =
+        sinkCount <= 1 && (node.type === 'export' || node.type === 'output');
+      const card = this.createNodeElement(
+        node,
+        errorNodeIds.has(node.id),
+        warnNodeIds.has(node.id),
+        isSoleSink
+      );
       this.nodeEls.set(node.id, card);
       this.nodesLayerEl.appendChild(card);
     }
 
     this.renderWires();
+  }
+
+  private renderValidationBar(): void {
+    this.validationBarEl.innerHTML = '';
+    const v = this.validation;
+    const hasLegacy57 =
+      this.graph?.nodes.some(
+        (n) => n.type === 'presetLoader' || n.type === 'importer' || n.type === 'output'
+      ) ?? false;
+
+    const statusPill = document.createElement('span');
+    if (!v || (v.errors.length === 0 && v.warnings.length === 0)) {
+      statusPill.className = 'val-status-pill ok';
+      statusPill.textContent = 'UE 5.9 Graph Valid';
+    } else if (v.errors.length > 0) {
+      statusPill.className = 'val-status-pill err';
+      statusPill.textContent = `${v.errors.length} Error${
+        v.errors.length > 1 ? 's' : ''
+      }${v.warnings.length > 0 ? ` · ${v.warnings.length} Warn` : ''}`;
+    } else {
+      statusPill.className = 'val-status-pill warn';
+      statusPill.textContent = `${v.warnings.length} Warning${
+        v.warnings.length > 1 ? 's' : ''
+      }`;
+    }
+    this.validationBarEl.appendChild(statusPill);
+
+    const issues = v?.issues ?? [];
+    const shown = issues.slice(0, 3);
+    for (const issue of shown) {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = `val-issue-chip ${issue.severity}`;
+      chip.textContent = issue.message;
+      chip.title = issue.message;
+      if (issue.nodeId) {
+        chip.addEventListener('click', () => {
+          this.callbacks.onSelectNode(issue.nodeId!);
+          this.centerOnNode(issue.nodeId!);
+        });
+      }
+      this.validationBarEl.appendChild(chip);
+    }
+    if (issues.length > 3) {
+      const more = document.createElement('span');
+      more.className = 'val-more-count';
+      more.textContent = `+${issues.length - 3} more`;
+      this.validationBarEl.appendChild(more);
+    }
+
+    if (hasLegacy57 && this.callbacks.onMigrateLegacy57) {
+      const migBtn = document.createElement('button');
+      migBtn.type = 'button';
+      migBtn.className = 'studio-btn studio-btn-sm studio-btn-accent val-migrate-btn';
+      migBtn.textContent = 'Migrate Legacy 5.7 → 5.9';
+      migBtn.title =
+        'Convert deprecated 5.7 PresetLoader / Importer / Output nodes to UE 5.9 Grower & Export';
+      migBtn.addEventListener('click', () => this.callbacks.onMigrateLegacy57?.());
+      this.validationBarEl.appendChild(migBtn);
+    }
+  }
+
+  centerOnNode(nodeId: string): void {
+    const node = this.graph?.nodes.find((n) => n.id === nodeId);
+    if (!node) return;
+    const rect = this.viewportEl.getBoundingClientRect();
+    if (rect.width < 60) return;
+    this.panX = Math.round(rect.width * 0.5 - (node.position.x + NODE_WIDTH * 0.5) * this.zoom);
+    this.panY = Math.round(rect.height * 0.5 - (node.position.y + 70) * this.zoom);
+    this.applyTransform();
   }
 
   updateSelection(selectedNodeId: string): void {
@@ -365,7 +639,7 @@ export class NodeGraphEditor {
       minX = Math.min(minX, n.position.x);
       minY = Math.min(minY, n.position.y);
       maxX = Math.max(maxX, n.position.x + NODE_WIDTH);
-      maxY = Math.max(maxY, n.position.y + 135);
+      maxY = Math.max(maxY, n.position.y + 150);
     }
 
     const contentW = Math.max(300, maxX - minX + 90);
@@ -373,7 +647,7 @@ export class NodeGraphEditor {
     const fitZoom = Math.min(
       1.05,
       Math.max(
-        0.42,
+        0.38,
         Math.min(rect.width / contentW, rect.height / contentH) * 0.9
       )
     );
@@ -403,7 +677,7 @@ export class NodeGraphEditor {
   }
 
   private setZoom(nextZoom: number): void {
-    this.zoom = Number(Math.min(1.5, Math.max(0.35, nextZoom)).toFixed(2));
+    this.zoom = Number(Math.min(1.5, Math.max(0.32, nextZoom)).toFixed(2));
     this.applyTransform();
   }
 
@@ -412,12 +686,19 @@ export class NodeGraphEditor {
     this.zoomLabelEl.textContent = `${Math.round(this.zoom * 100)}%`;
   }
 
-  private createNodeElement(node: PVENode): HTMLElement {
+  private createNodeElement(
+    node: PVENode,
+    hasError: boolean,
+    hasWarning: boolean,
+    isSoleSink: boolean
+  ): HTMLElement {
+    const def = getNodeDefinition(node.type);
     const card = document.createElement('article');
-    card.className = `pve-node ${CATEGORY_CLASS[node.category]} ${
+    card.className = `pve-node ${CATEGORY_CLASS[node.category] ?? 'cat-utility'} ${
       node.id === this.selectedNodeId ? 'selected' : ''
-    } ${!node.enabled ? 'bypassed' : ''}`;
+    } ${!node.enabled ? 'bypassed' : ''} ${hasError ? 'has-error' : hasWarning ? 'has-warning' : ''}`;
     card.dataset.nodeId = node.id;
+    card.dataset.nodeType = node.type;
     card.style.left = `${node.position.x}px`;
     card.style.top = `${node.position.y}px`;
     card.style.width = `${NODE_WIDTH}px`;
@@ -449,7 +730,7 @@ export class NodeGraphEditor {
     const actionsWrap = document.createElement('div');
     actionsWrap.className = 'pve-node-header-actions';
 
-    if (!PROTECTED_TYPES.has(node.type)) {
+    if (!isSoleSink && node.type !== 'preset') {
       const bypassBtn = document.createElement('button');
       bypassBtn.type = 'button';
       bypassBtn.className = `pve-node-toggle ${node.enabled ? 'on' : 'off'}`;
@@ -464,7 +745,9 @@ export class NodeGraphEditor {
         this.callbacks.onToggleNodeEnabled(node.id, !node.enabled);
       });
       actionsWrap.appendChild(bypassBtn);
+    }
 
+    if (!isSoleSink) {
       const delBtn = document.createElement('button');
       delBtn.type = 'button';
       delBtn.className = 'pve-node-del';
@@ -482,7 +765,7 @@ export class NodeGraphEditor {
     header.addEventListener('pointerdown', (e) => {
       if (e.button !== 0) return;
       if ((e.target as HTMLElement).closest('.pve-node-header-actions')) return;
-      this.contextMenuEl.classList.add('hidden');
+      this.closeNodePicker();
       this.dragNodeId = node.id;
       this.dragStartMouseX = e.clientX;
       this.dragStartMouseY = e.clientY;
@@ -502,46 +785,57 @@ export class NodeGraphEditor {
 
       const inPin = node.inputs[i];
       if (inPin) {
+        const regIn = def.inputs.find((p) => p.id === inPin.id);
+        const isMulti = (inPin.cardinality ?? regIn?.cardinality) === 'multi';
+
         const pinEl = document.createElement('button');
         pinEl.type = 'button';
-        pinEl.className = 'pve-pin pve-pin-in';
+        pinEl.className = `pve-pin pve-pin-in ${isMulti ? 'pve-pin-multi' : ''}`;
         pinEl.dataset.nodeId = node.id;
         pinEl.dataset.pinId = inPin.id;
         pinEl.dataset.pinDir = 'in';
         pinEl.dataset.stream = inPin.stream;
-        pinEl.title = `Input (${inPin.stream}) — Drop wire here or Alt+Click to break link`;
+        pinEl.title = `Input (${inPin.stream}${isMulti ? ', multi' : ''}) — Drag/Drop wire or Alt+Click to break`;
 
         const dot = document.createElement('span');
         dot.className = 'pve-pin-dot';
-        dot.style.backgroundColor = STREAM_COLORS[inPin.stream];
+        dot.style.backgroundColor = STREAM_COLORS[inPin.stream] ?? '#94a3b8';
         const lbl = document.createElement('span');
         lbl.textContent = inPin.label;
         pinEl.append(dot, lbl);
 
-        pinEl.addEventListener('click', (e) => {
+        pinEl.addEventListener('pointerdown', (e) => {
+          if (e.button !== 0) return;
           e.stopPropagation();
           if (e.altKey) {
             this.breakConnectionsForPin(node.id, inPin.id, false);
-          } else if (
-            this.wiringFrom &&
-            this.wiringFrom.stream === inPin.stream &&
-            this.wiringFrom.nodeId !== node.id
-          ) {
-            this.callbacks.onConnectPins(
-              this.wiringFrom.nodeId,
-              this.wiringFrom.pinId,
-              node.id,
-              inPin.id,
-              inPin.stream
-            );
-            this.finishWiring();
+            return;
           }
+          const coords = this.getPinWorldCoords(node, inPin.id, false);
+          this.wiringFrom = {
+            direction: 'fromInput',
+            nodeId: node.id,
+            pinId: inPin.id,
+            stream: inPin.stream,
+            x: coords.x,
+            y: coords.y,
+            startClientX: e.clientX,
+            startClientY: e.clientY,
+          };
+          this.previewPathEl.setAttribute(
+            'stroke',
+            STREAM_COLORS[inPin.stream] ?? '#38bdf8'
+          );
+          this.previewPathEl.style.display = 'block';
+          this.updatePreviewWire(coords.x, coords.y);
+          this.highlightCompatiblePins('fromInput', inPin.stream, node.id);
         });
 
         pinEl.addEventListener('pointerup', (e) => {
           if (
             this.wiringFrom &&
-            this.wiringFrom.stream === inPin.stream &&
+            this.wiringFrom.direction === 'fromOutput' &&
+            isPinStreamCompatible(this.wiringFrom.stream, inPin.stream) &&
             this.wiringFrom.nodeId !== node.id
           ) {
             e.stopPropagation();
@@ -550,7 +844,7 @@ export class NodeGraphEditor {
               this.wiringFrom.pinId,
               node.id,
               inPin.id,
-              inPin.stream
+              this.wiringFrom.stream
             );
             this.finishWiring();
           }
@@ -570,13 +864,13 @@ export class NodeGraphEditor {
         pinEl.dataset.pinId = outPin.id;
         pinEl.dataset.pinDir = 'out';
         pinEl.dataset.stream = outPin.stream;
-        pinEl.title = `Output (${outPin.stream}) — Drag to compatible input pin or Alt+Click to break`;
+        pinEl.title = `Output (${outPin.stream}) — Drag to compatible pin or empty canvas`;
 
         const lbl = document.createElement('span');
         lbl.textContent = outPin.label;
         const dot = document.createElement('span');
         dot.className = 'pve-pin-dot';
-        dot.style.backgroundColor = STREAM_COLORS[outPin.stream];
+        dot.style.backgroundColor = STREAM_COLORS[outPin.stream] ?? '#94a3b8';
         pinEl.append(lbl, dot);
 
         pinEl.addEventListener('pointerdown', (e) => {
@@ -588,16 +882,41 @@ export class NodeGraphEditor {
           }
           const coords = this.getPinWorldCoords(node, outPin.id, true);
           this.wiringFrom = {
+            direction: 'fromOutput',
             nodeId: node.id,
             pinId: outPin.id,
             stream: outPin.stream,
             x: coords.x,
             y: coords.y,
+            startClientX: e.clientX,
+            startClientY: e.clientY,
           };
-          this.previewPathEl.setAttribute('stroke', STREAM_COLORS[outPin.stream]);
+          this.previewPathEl.setAttribute(
+            'stroke',
+            STREAM_COLORS[outPin.stream] ?? '#38bdf8'
+          );
           this.previewPathEl.style.display = 'block';
           this.updatePreviewWire(coords.x, coords.y);
-          this.highlightCompatiblePins(outPin.stream, node.id);
+          this.highlightCompatiblePins('fromOutput', outPin.stream, node.id);
+        });
+
+        pinEl.addEventListener('pointerup', (e) => {
+          if (
+            this.wiringFrom &&
+            this.wiringFrom.direction === 'fromInput' &&
+            isPinStreamCompatible(outPin.stream, this.wiringFrom.stream) &&
+            this.wiringFrom.nodeId !== node.id
+          ) {
+            e.stopPropagation();
+            this.callbacks.onConnectPins(
+              node.id,
+              outPin.id,
+              this.wiringFrom.nodeId,
+              this.wiringFrom.pinId,
+              outPin.stream
+            );
+            this.finishWiring();
+          }
         });
 
         row.appendChild(pinEl);
@@ -612,7 +931,11 @@ export class NodeGraphEditor {
     const metric = document.createElement('span');
     metric.className = 'pve-node-metric';
     metric.textContent = this.nodeMetrics[node.id] || node.category;
-    footer.appendChild(metric);
+    const exec = getExecBadgeLabel(def);
+    const execPill = document.createElement('span');
+    execPill.className = `exec-badge ${exec.cls}`;
+    execPill.textContent = exec.text;
+    footer.append(metric, execPill);
 
     card.append(header, body, footer);
     return card;
@@ -635,16 +958,30 @@ export class NodeGraphEditor {
   }
 
   private highlightCompatiblePins(
+    direction: 'fromOutput' | 'fromInput' | null,
     stream: PVEPinStreamType | null,
     excludeNodeId?: string
   ): void {
-    const pins = this.nodesLayerEl.querySelectorAll<HTMLElement>(
-      '.pve-pin-in'
-    );
-    for (const pin of pins) {
+    const inPins = this.nodesLayerEl.querySelectorAll<HTMLElement>('.pve-pin-in');
+    for (const pin of inPins) {
+      const targetStream = pin.dataset.stream as PVEPinStreamType | undefined;
       const ok =
+        direction === 'fromOutput' &&
         stream !== null &&
-        pin.dataset.stream === stream &&
+        targetStream !== undefined &&
+        isPinStreamCompatible(stream, targetStream) &&
+        pin.dataset.nodeId !== excludeNodeId;
+      pin.classList.toggle('compatible-target', ok);
+    }
+
+    const outPins = this.nodesLayerEl.querySelectorAll<HTMLElement>('.pve-pin-out');
+    for (const pin of outPins) {
+      const srcStream = pin.dataset.stream as PVEPinStreamType | undefined;
+      const ok =
+        direction === 'fromInput' &&
+        stream !== null &&
+        srcStream !== undefined &&
+        isPinStreamCompatible(srcStream, stream) &&
         pin.dataset.nodeId !== excludeNodeId;
       pin.classList.toggle('compatible-target', ok);
     }
@@ -655,16 +992,23 @@ export class NodeGraphEditor {
     const x1 = this.wiringFrom.x;
     const y1 = this.wiringFrom.y;
     const dx = Math.max(48, Math.abs(toX - x1) * 0.48);
-    this.previewPathEl.setAttribute(
-      'd',
-      `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${toX - dx} ${toY}, ${toX} ${toY}`
-    );
+    if (this.wiringFrom.direction === 'fromOutput') {
+      this.previewPathEl.setAttribute(
+        'd',
+        `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${toX - dx} ${toY}, ${toX} ${toY}`
+      );
+    } else {
+      this.previewPathEl.setAttribute(
+        'd',
+        `M ${toX} ${toY} C ${toX + dx} ${toY}, ${x1 - dx} ${y1}, ${x1} ${y1}`
+      );
+    }
   }
 
   private finishWiring(): void {
     this.wiringFrom = null;
     this.previewPathEl.style.display = 'none';
-    this.highlightCompatiblePins(null);
+    this.highlightCompatiblePins(null, null);
   }
 
   private getPinWorldCoords(
@@ -710,7 +1054,7 @@ export class NodeGraphEditor {
       path.setAttribute('fill', 'none');
       path.setAttribute(
         'stroke',
-        isSelected ? '#ffffff' : STREAM_COLORS[conn.stream]
+        isSelected ? '#ffffff' : (STREAM_COLORS[conn.stream] ?? '#94a3b8')
       );
       path.setAttribute(
         'stroke-width',
@@ -721,7 +1065,6 @@ export class NodeGraphEditor {
         path.setAttribute('stroke-dasharray', '5 5');
       }
 
-      // Wide clickable hit path for wire selection / Alt+Click delete
       const hitPath = document.createElementNS(
         'http://www.w3.org/2000/svg',
         'path'
@@ -758,22 +1101,18 @@ export class NodeGraphEditor {
       if (rmbMoved) return;
       const rect = this.viewportEl.getBoundingClientRect();
       const g = this.screenToGraph(e.clientX, e.clientY);
-      this.contextMenuEl.style.left = `${Math.min(
-        rect.width - 210,
-        Math.max(8, e.clientX - rect.left)
-      )}px`;
-      this.contextMenuEl.style.top = `${Math.min(
-        rect.height - 290,
-        Math.max(8, e.clientY - rect.top)
-      )}px`;
-      this.contextMenuEl.dataset.graphX = String(Math.round(g.x));
-      this.contextMenuEl.dataset.graphY = String(Math.round(g.y));
-      this.contextMenuEl.classList.remove('hidden');
+      this.openNodePicker(
+        e.clientX - rect.left,
+        e.clientY - rect.top,
+        g.x,
+        g.y,
+        null
+      );
     });
 
     this.viewportEl.addEventListener('pointerdown', (e) => {
-      if ((e.target as HTMLElement).closest('.graph-context-menu')) return;
-      this.contextMenuEl.classList.add('hidden');
+      if ((e.target as HTMLElement).closest('.node-picker-popover')) return;
+      this.closeNodePicker();
 
       if ((e.target as HTMLElement).closest('.pve-node')) return;
 
@@ -823,24 +1162,79 @@ export class NodeGraphEditor {
 
     window.addEventListener('pointerup', (e) => {
       if (this.wiringFrom) {
-        const targetPin = (e.target as HTMLElement | null)?.closest<HTMLElement>(
-          '.pve-pin-in'
-        );
-        if (
-          targetPin &&
-          targetPin.dataset.nodeId &&
-          targetPin.dataset.pinId &&
-          targetPin.dataset.stream === this.wiringFrom.stream &&
-          targetPin.dataset.nodeId !== this.wiringFrom.nodeId
-        ) {
-          this.callbacks.onConnectPins(
-            this.wiringFrom.nodeId,
-            this.wiringFrom.pinId,
-            targetPin.dataset.nodeId,
-            targetPin.dataset.pinId,
-            this.wiringFrom.stream
-          );
+        const w = this.wiringFrom;
+        const target = e.target as HTMLElement | null;
+
+        if (w.direction === 'fromOutput') {
+          const targetPin = target?.closest<HTMLElement>('.pve-pin-in');
+          const targetStream = targetPin?.dataset.stream as PVEPinStreamType | undefined;
+          if (
+            targetPin &&
+            targetPin.dataset.nodeId &&
+            targetPin.dataset.pinId &&
+            targetStream &&
+            isPinStreamCompatible(w.stream, targetStream) &&
+            targetPin.dataset.nodeId !== w.nodeId
+          ) {
+            this.callbacks.onConnectPins(
+              w.nodeId,
+              w.pinId,
+              targetPin.dataset.nodeId,
+              targetPin.dataset.pinId,
+              w.stream
+            );
+            this.finishWiring();
+            return;
+          }
+        } else {
+          const targetPin = target?.closest<HTMLElement>('.pve-pin-out');
+          const srcStream = targetPin?.dataset.stream as PVEPinStreamType | undefined;
+          if (
+            targetPin &&
+            targetPin.dataset.nodeId &&
+            targetPin.dataset.pinId &&
+            srcStream &&
+            isPinStreamCompatible(srcStream, w.stream) &&
+            targetPin.dataset.nodeId !== w.nodeId
+          ) {
+            this.callbacks.onConnectPins(
+              targetPin.dataset.nodeId,
+              targetPin.dataset.pinId,
+              w.nodeId,
+              w.pinId,
+              srcStream
+            );
+            this.finishWiring();
+            return;
+          }
         }
+
+        // If dragged >= 12px onto empty canvas (not onto a node), open pin-filtered Node Picker
+        const dragDist = Math.hypot(e.clientX - w.startClientX, e.clientY - w.startClientY);
+        if (dragDist >= 12 && !target?.closest('.pve-node')) {
+          const rect = this.viewportEl.getBoundingClientRect();
+          if (
+            e.clientX >= rect.left &&
+            e.clientX <= rect.right &&
+            e.clientY >= rect.top &&
+            e.clientY <= rect.bottom
+          ) {
+            const g = this.screenToGraph(e.clientX, e.clientY);
+            this.openNodePicker(
+              e.clientX - rect.left,
+              e.clientY - rect.top,
+              g.x,
+              g.y,
+              {
+                direction: w.direction,
+                nodeId: w.nodeId,
+                pinId: w.pinId,
+                stream: w.stream,
+              }
+            );
+          }
+        }
+
         this.finishWiring();
       }
 
@@ -857,6 +1251,9 @@ export class NodeGraphEditor {
     this.viewportEl.addEventListener(
       'wheel',
       (e) => {
+        if ((e.target as HTMLElement | null)?.closest('.node-picker-list')) {
+          return;
+        }
         e.preventDefault();
         const delta = e.deltaY > 0 ? -0.06 : 0.06;
         this.setZoom(this.zoom + delta);

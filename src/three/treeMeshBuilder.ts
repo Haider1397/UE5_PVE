@@ -212,7 +212,8 @@ function buildSkeletonOverlay(tree: PVEGeneratedTree): {
     (b) => b.generation <= 1 || b.isTip
   );
   if (jointBones.length > 0) {
-    const sphereGeo = new THREE.SphereGeometry(0.018, 8, 6);
+    const jointR = Math.max(0.004, Math.min(0.055, tree.stats.treeHeightMeters * 0.0045));
+    const sphereGeo = new THREE.SphereGeometry(jointR, 8, 6);
     const sphereMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
     const inst = new THREE.InstancedMesh(
       sphereGeo,
