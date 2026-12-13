@@ -1,8 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { PVE_EXAMPLE_GRAPHS, PVE_PRESETS, cloneGraph } from '../pve/presets';
+import { PVE_PRESETS, cloneGraph, createPVENode } from '../pve/presets';
 import { evaluatePVEGraph } from '../pve/evaluator';
-import { migrateLegacy57PresetGraph } from '../pve/migration';
 import {
   buildPVECustomFile,
   generatePreImportMappingReport,
@@ -16,7 +15,7 @@ test('toUE5PositionCm converts Three.js Y-up meters to UE5 Z-up left-handed cm',
   assert.deepEqual(ue, { x: 150, y: 200, z: 320 });
 });
 
-test('.pve v2.0.0 export/import round-trip preserves UE 5.9 metadata, Dynamic Wind settings, and mappingReport', () => {
+test('.pve v2.0.0 export/import round-trip preserves UE 5.9 metadata, ue59Settings, Dynamic Wind settings, and mappingReport', () => {
   const graph = cloneGraph(PVE_PRESETS[0].graph);
   const tree = evaluatePVEGraph(graph);
   const pveFile = buildPVECustomFile(tree);
@@ -28,6 +27,8 @@ test('.pve v2.0.0 export/import round-trip preserves UE 5.9 metadata, Dynamic Wi
   assert.equal(pveFile.naniteAndWind.exportMeshType, 'SkeletalMesh');
   assert.equal(pveFile.naniteAndWind.dynamicWindEnabled, true);
   assert.equal(pveFile.mappingReport?.canImportNativeGraph, true);
+  assert.equal((pveFile.mappingReport as unknown as Record<string, unknown>)?.approximatedCount, undefined);
+  assert.ok(pveFile.graph.nodes.every((n) => n.unrealClass && n.ue59Settings));
   assert.equal(pveFile.skeleton.bones.length, tree.stats.totalBones);
   assert.equal(pveFile.foliage.instances.length, tree.foliageInstances.length);
   assert.equal(
@@ -69,17 +70,22 @@ test('parsePVEFile rejects malformed geometry, out-of-range triangles, invalid b
   assert.throws(() => parsePVEFile(JSON.stringify(badRadius)), /radius/);
 });
 
-test('generatePreImportMappingReport blocks deprecated UE 5.7 graphs and clears after migration', () => {
-  const legacy = PVE_EXAMPLE_GRAPHS.find(
-    (e) => e.id === 'example_ue57_legacy_migration'
-  )!;
-  const blocked = generatePreImportMappingReport(legacy.graph);
+test('generatePreImportMappingReport blocks DebugOnly nodes wired upstream and passes after disabling them', () => {
+  const graph = cloneGraph(PVE_PRESETS[0].graph);
+  const dbg = createPVENode('mockTreeImporter', { x: 40, y: 380 });
+  graph.nodes.push(dbg);
+  graph.connections = graph.connections.map((c) =>
+    c.toNodeId === 'n_carve' ? { ...c, fromNodeId: dbg.id, fromPinId: 'out_skel' } : c
+  );
+
+  const blocked = generatePreImportMappingReport(graph);
   assert.equal(blocked.canImportNativeGraph, false);
   assert.equal(blocked.hasBlockers, true);
-  assert.ok(blocked.items.some((i) => i.status === 'deprecated'));
+  assert.ok(blocked.items.some((i) => i.status === 'unsupported'));
 
-  const migrated = migrateLegacy57PresetGraph(cloneGraph(legacy.graph));
-  const cleared = generatePreImportMappingReport(migrated.graph);
+  dbg.enabled = false;
+  const restored = cloneGraph(PVE_PRESETS[0].graph);
+  const cleared = generatePreImportMappingReport(restored);
   assert.equal(cleared.canImportNativeGraph, true);
   assert.equal(cleared.hasBlockers, false);
 });

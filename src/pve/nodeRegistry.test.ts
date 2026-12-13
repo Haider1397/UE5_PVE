@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  getConcrete53ClassCount,
+  getConcrete51ClassCount,
   getNodeDefinition,
   getNodeParameterSchemas,
   isPinStreamCompatible,
@@ -10,54 +10,54 @@ import {
   queryNodePickerEntries,
 } from './nodeRegistry';
 
-test('PVE 5.9.0 node registry matches the verified 53 concrete PVE classes + 3 PCG families', () => {
-  assert.equal(getConcrete53ClassCount(), 53);
-  assert.equal(PVE_59_AUDIT_FACTS.concretePVEClassesMatched, 53);
+test('PVE 5.9.0 node registry matches the verified 51 concrete PVE classes + 3 PCG families', () => {
+  assert.equal(getConcrete51ClassCount(), 51);
+  assert.equal(PVE_59_AUDIT_FACTS.concretePVEClassesMatched, 51);
   assert.equal(PVE_59_AUDIT_FACTS.reflectedDeclarationsMatched, 570);
 
-  const concrete = PVE_NODE_REGISTRY.filter((n) => n.countsTowardConcrete53);
+  const concrete = PVE_NODE_REGISTRY.filter((n) => n.countsTowardConcrete51);
   const authoring = concrete.filter((n) => n.visibility === 'Authoring');
   const debugOnly = concrete.filter((n) => n.visibility === 'DebugOnly');
-  const deprecated = concrete.filter((n) => n.visibility === 'Deprecated');
   const pcg = PVE_NODE_REGISTRY.filter((n) => n.inheritedFromPCG);
 
   assert.equal(authoring.length, 47);
   assert.equal(debugOnly.length, 4);
-  assert.equal(deprecated.length, 2);
   assert.equal(pcg.length, 3);
+  assert.equal(PVE_NODE_REGISTRY.length, 54);
 });
 
-test('isPinStreamCompatible bridges Studio skeleton and UE 5.9 growthData seamlessly', () => {
+test('isPinStreamCompatible enforces exact UE 5.9 stream parity across pins', () => {
   assert.equal(isPinStreamCompatible('growthData', 'growthData'), true);
-  assert.equal(isPinStreamCompatible('skeleton', 'growthData'), true);
-  assert.equal(isPinStreamCompatible('growthData', 'skeleton'), true);
+  assert.equal(isPinStreamCompatible('mesh', 'mesh'), true);
+  assert.equal(isPinStreamCompatible('foliagePalette', 'foliagePalette'), true);
   assert.equal(isPinStreamCompatible('mesh', 'foliagePalette'), false);
+  assert.equal(isPinStreamCompatible('growthData', 'mesh'), false);
   assert.equal(isPinStreamCompatible('settings', 'settings'), true);
+
+  // Verify Foliage Distributor outputs Mesh Data (#03eaea) just like UE 5.9.0
+  const distDef = getNodeDefinition('foliageDistributor');
+  assert.equal(distDef.inputs.find((p) => p.id === 'in_mesh')?.stream, 'mesh');
+  assert.equal(distDef.inputs.find((p) => p.id === 'in_pal')?.stream, 'foliagePalette');
+  assert.equal(distDef.outputs[0]?.stream, 'mesh');
+
+  const exportDef = getNodeDefinition('export');
+  assert.equal(exportDef.inputs.find((p) => p.id === 'in_mesh')?.stream, 'mesh');
 });
 
-test('queryNodePickerEntries filters DebugOnly, Deprecated, search text, and compatible pins', () => {
+test('queryNodePickerEntries filters DebugOnly, search text, compatible pins, and PCG classes', () => {
   const defaultList = queryNodePickerEntries();
   assert.equal(
     defaultList.some((e) => e.visibility === 'DebugOnly'),
     false
   );
-  assert.equal(
-    defaultList.some((e) => e.visibility === 'Deprecated'),
-    false
-  );
+  assert.equal(defaultList.length, 50);
 
-  const withAll = queryNodePickerEntries({
-    includeDebug: true,
-    includeDeprecated: true,
-  });
+  const withDebug = queryNodePickerEntries({ includeDebug: true });
   assert.equal(
-    withAll.filter((e) => e.visibility === 'DebugOnly').length,
+    withDebug.filter((e) => e.visibility === 'DebugOnly').length,
     4
   );
-  assert.equal(
-    withAll.filter((e) => e.visibility === 'Deprecated').length,
-    2
-  );
+  assert.equal(withDebug.length, 54);
 
   const growthReceivers = queryNodePickerEntries({
     filterCompatibleWithStream: 'growthData',
@@ -74,8 +74,9 @@ test('queryNodePickerEntries filters DebugOnly, Deprecated, search text, and com
   assert.ok(windSchemas.some((s) => s.key === 'exportMeshType'));
   assert.ok(windSchemas.some((s) => s.key === 'dynamicWindEnabled'));
 
-  const outputSchemas = getNodeParameterSchemas('output');
-  assert.equal(outputSchemas.length, windSchemas.length);
-
   assert.equal(getNodeDefinition('grower').unrealClass, 'UPVGrowerSettings');
+  assert.equal(getNodeDefinition('pointScatter').unrealClass, 'UPCGSubgraphSettings');
+  assert.equal(getNodeDefinition('createConstant').unrealClass, 'UPCGCreateAttributeSetSettings');
+  assert.equal(getNodeDefinition('attributeMaths').unrealClass, 'UPCGMetadataMathsSettings');
+  assert.equal(getNodeDefinition('multiSelect').unrealClass, 'UPCGMultiSelectSettings');
 });

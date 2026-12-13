@@ -698,7 +698,6 @@ export interface PVEMappingReport {
   hasBlockers: boolean;
   blockers: string[];
   exactCount: number;
-  approximatedCount: number;
   unsupportedCount: number;
   missingDependencies: string[];
   items: PVEMappingReportItem[];

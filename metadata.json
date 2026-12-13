@@ -1,6 +1,6 @@
 {
   "name": "PVE Studio — UE5 Procedural Vegetation & XR Authoring",
-  "description": "Node-based Procedural Vegetation Editor (PVE) studio for Unreal Engine 5.9.0 Nanite Foliage and Dynamic Wind, featuring a full 53-class PVE node catalog, 260+ species & Quixel Megaplants presets, WebXR inspection, custom .pve export/import, and a UE 5.9.0 C++/Python Importer Plugin.",
+  "description": "Node-based Procedural Vegetation Editor (PVE) studio for Unreal Engine 5.9.0 Nanite Foliage and Dynamic Wind, featuring a full 51-class PVE node catalog, 260+ species & Quixel Megaplants presets, WebXR inspection, custom .pve export/import, and a UE 5.9.0 Python/C++ Importer Plugin.",
   "requestFramePermissions": [],
   "majorCapabilities": [
     "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"

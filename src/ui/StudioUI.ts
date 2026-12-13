@@ -77,7 +77,6 @@ export interface StudioUICallbacks {
   onExportGLB: () => void;
   onDownloadUE5Plugin: () => void;
   onEnterXR: () => void;
-  onMigrateLegacy57?: () => void;
 }
 
 export class StudioUI {
@@ -366,7 +365,7 @@ export class StudioUI {
     };
 
     appendGroup(`Official Quixel Megaplants (${official.length})`, official);
-    appendGroup(`UE 5.9 Example & Migration Graphs (${examples.length})`, examples);
+    appendGroup(`UE 5.9 Example Graphs (${examples.length})`, examples);
     appendGroup(`Global Botanical Flora (${flora.length})`, flora);
 
     if (preserveId) {
@@ -946,9 +945,8 @@ export class StudioUI {
         cls: report.canImportNativeGraph ? 'ok' : 'err',
       },
       { label: 'Exact UE 5.9 Nodes', value: String(report.exactCount), cls: 'ok' },
-      { label: 'Approximated', value: String(report.approximatedCount), cls: 'warn' },
       {
-        label: 'Unsupported / Dep',
+        label: 'Unsupported / Debug',
         value: String(report.unsupportedCount),
         cls: report.unsupportedCount > 0 ? 'err' : '',
       },
@@ -985,20 +983,6 @@ export class StudioUI {
         ul.appendChild(li);
       }
       blockerBox.appendChild(ul);
-      if (this.callbacks.onMigrateLegacy57) {
-        const hasDep = report.items.some((i) => i.status === 'deprecated');
-        if (hasDep) {
-          const migBtn = document.createElement('button');
-          migBtn.type = 'button';
-          migBtn.className = 'studio-btn studio-btn-sm studio-btn-accent';
-          migBtn.textContent = 'Migrate Legacy 5.7 → 5.9';
-          migBtn.addEventListener('click', () => {
-            this.callbacks.onMigrateLegacy57?.();
-            this.renderMappingReportPane();
-          });
-          blockerBox.appendChild(migBtn);
-        }
-      }
       this.ue5MappingPaneEl.appendChild(blockerBox);
     }
 
@@ -1057,8 +1041,13 @@ export class StudioUI {
     };
 
     cols.append(
-      mkList('UE 5.7 → 5.8 Historical Transition', PVE_59_AUDIT_FACTS.historical57To58Changes),
-      mkList('UE 5.8.4 → 5.9.0 Verified Changes', PVE_59_AUDIT_FACTS.ue584To590Changes),
+      mkList('UE 5.9.0 Capabilities', PVE_59_AUDIT_FACTS.ue590Capabilities),
+      mkList('Node Catalog Coverage', [
+        `Authoring PVE Classes: ${PVE_59_AUDIT_FACTS.authoringPVEClasses}`,
+        `DebugOnly Classes: ${PVE_59_AUDIT_FACTS.debugOnlyPVEClasses}`,
+        `Inherited PCG Families: ${PVE_59_AUDIT_FACTS.inheritedPCGFamilies}`,
+        `Reflected Declarations: ${PVE_59_AUDIT_FACTS.reflectedDeclarationsMatched}`,
+      ]),
       mkList('Evidence Boundaries', PVE_59_AUDIT_FACTS.evidenceBoundaries)
     );
     auditCard.appendChild(cols);
@@ -1069,7 +1058,7 @@ export class StudioUI {
     this.ue5CatalogSearchEl.type = 'search';
     this.ue5CatalogSearchEl.className = 'studio-search-input catalog-search-input';
     this.ue5CatalogSearchEl.placeholder =
-      'Search UE 5.9 classes (UPVGrower*, UPVExport*, PCG, Debug, Deprecated)…';
+      'Search UE 5.9 classes (UPVGrower*, UPVExport*, PCG, Debug)…';
     this.ue5CatalogSearchEl.addEventListener('input', () =>
       this.renderCatalogRows()
     );
@@ -1336,8 +1325,8 @@ export class StudioUI {
     titleWrap.append(h3, sub);
     nodeCardHeader.appendChild(titleWrap);
 
-    const isSink = node.type === 'export' || node.type === 'output';
-    if (!isSink && node.type !== 'preset') {
+    const isSink = node.type === 'export';
+    if (!isSink) {
       const toggleBtn = document.createElement('button');
       toggleBtn.type = 'button';
       toggleBtn.className = `studio-btn studio-btn-sm ${
@@ -1369,35 +1358,17 @@ export class StudioUI {
       this.inspectorBody.appendChild(fabBox);
     }
 
-    // Execution support / deprecation callout
-    if (
-      def.executionSupport.referenceOnly ||
-      def.visibility === 'Deprecated' ||
-      def.visibility === 'DebugOnly' ||
-      def.visibility === 'StudioCompatibility'
-    ) {
+    // Execution support / debug callout
+    if (def.executionSupport.referenceOnly || def.visibility === 'DebugOnly') {
       const callout = document.createElement('div');
       callout.className = `insp-callout ${
-        def.visibility === 'Deprecated'
+        def.visibility === 'DebugOnly'
           ? 'warn'
           : def.executionSupport.referenceOnly
             ? 'ref'
             : 'info'
       }`;
       callout.textContent = def.executionSupport.note;
-      if (
-        (node.type === 'presetLoader' ||
-          node.type === 'importer' ||
-          node.type === 'output') &&
-        this.callbacks.onMigrateLegacy57
-      ) {
-        const migBtn = document.createElement('button');
-        migBtn.type = 'button';
-        migBtn.className = 'studio-btn studio-btn-sm studio-btn-accent';
-        migBtn.textContent = 'Migrate Legacy 5.7 → 5.9';
-        migBtn.addEventListener('click', () => this.callbacks.onMigrateLegacy57?.());
-        callout.appendChild(migBtn);
-      }
       this.inspectorBody.appendChild(callout);
     }
 

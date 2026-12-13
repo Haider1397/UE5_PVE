@@ -31,11 +31,10 @@ import type {
   SimplifyNodeParams,
   SlopeNodeParams,
   TrunkTextureSetupNodeParams,
-  TwistNodeParams,
   Vec3,
 } from '../types/pve';
 import { getNodeDefinition } from './nodeRegistry';
-import { fbm3D, SeededRNG } from './rng';
+import { SeededRNG } from './rng';
 import {
   collectUpstreamNodeIds,
   findTargetSinkNode,
@@ -731,48 +730,6 @@ function applyGrafter(
   return result;
 }
 
-function applyTwistAndNoise(
-  bones: PVEBone[],
-  params: TwistNodeParams,
-  seed: number
-): void {
-  const byId = new Map<number, PVEBone>();
-  for (const b of bones) byId.set(b.id, b);
-
-  for (const bone of bones) {
-    if (bone.parentId !== -1) {
-      const parent = byId.get(bone.parentId);
-      if (parent) bone.start = { ...parent.end };
-    }
-    const height = Math.max(0, bone.end.y);
-    const twistAngle = height * params.trunkTwistTurns * 0.55;
-    let dir = rotateAroundAxis(bone.direction, v3(0, 1, 0), twistAngle * 0.25);
-
-    const nX = fbm3D(
-      bone.end.x * params.noiseFrequency,
-      bone.end.y * params.noiseFrequency,
-      bone.end.z * params.noiseFrequency,
-      seed + 13
-    );
-    const nZ = fbm3D(
-      bone.end.x * params.noiseFrequency + 17.3,
-      bone.end.y * params.noiseFrequency,
-      bone.end.z * params.noiseFrequency + 9.1,
-      seed + 71
-    );
-    const curl = params.branchCurlStrength * (0.4 + bone.generation * 0.35);
-    dir = norm3(add3(dir, v3(nX * curl, 0, nZ * curl)));
-
-    const knotWave = Math.sin(height * 4.5 + bone.phase * 6.28);
-    if (bone.generation === 0 && knotWave > 0.65) {
-      bone.radiusStart *= 1 + params.knotStrength * 0.22;
-    }
-
-    bone.direction = dir;
-    bone.end = add3(bone.start, mul3(dir, bone.length));
-  }
-}
-
 function applyScale(bones: PVEBone[], params: ScaleNodeParams): void {
   const sx = params.globalScale * params.crownSpreadScale;
   const sy = params.globalScale * params.heightScale;
@@ -1362,7 +1319,6 @@ function distributeFoliage(
 }
 
 interface NodeStreamOutputs {
-  recipe?: PresetNodeParams;
   pcgPoints?: Vec3[];
   seedPoints?: Vec3[];
   skeleton?: PVEBone[];
@@ -1438,6 +1394,7 @@ export function evaluatePVEGraph(graph: PVEGraph): PVEGeneratedTree {
     scientificName: 'UE 5.9 Procedural Vegetation',
     barkStyle: 'beech',
     seed: 5901,
+    ...(graph.speciesMeta ?? {}),
   };
   const defaultMeshParams: MeshBuilderNodeParams = {
     radialSegmentsTrunk: 10,
@@ -1545,14 +1502,15 @@ export function evaluatePVEGraph(graph: PVEGraph): PVEGeneratedTree {
       continue;
     }
 
-    if (
-      !node.enabled &&
-      node.type !== 'preset' &&
-      node.type !== 'output' &&
-      node.type !== 'export'
-    ) {
-      const skelIn = readInput(node.id, 'in_skel');
-      if (skelIn?.skeleton) {
+    if (!node.enabled && node.type !== 'export') {
+      const meshIn = readInput(node.id, 'in_mesh');
+      const skelIn = readInput(node.id, 'in_skel') ?? readInput(node.id, 'in_seed');
+      if (meshIn) {
+        nodeOutputs.set(node.id, {
+          ...meshIn,
+          skeleton: meshIn.skeleton ? cloneBones(meshIn.skeleton) : undefined,
+        });
+      } else if (skelIn?.skeleton) {
         nodeOutputs.set(node.id, {
           ...skelIn,
           skeleton: cloneBones(skelIn.skeleton),
@@ -1562,18 +1520,21 @@ export function evaluatePVEGraph(graph: PVEGraph): PVEGeneratedTree {
       recordInspection(
         node,
         'bypassed',
-        'Node bypassed (disabled by user); passes upstream skeleton through.',
-        skelIn?.skeleton ? ['skeleton'] : [],
-        { bones: skelIn?.skeleton?.length ?? 0 }
+        'Node bypassed (disabled by user); passes upstream stream through.',
+        meshIn ? ['mesh'] : skelIn?.skeleton ? ['growthData'] : [],
+        {
+          bones: meshIn?.skeleton?.length ?? skelIn?.skeleton?.length ?? 0,
+          triangles: meshIn?.mesh?.triangleCount,
+          foliageInstances: meshIn?.foliageInstances?.length,
+        }
       );
       continue;
     }
 
-    // Deprecated & DebugOnly UE 5.9 nodes emit empty output + clear warning
-    if (def.visibility === 'Deprecated' || def.visibility === 'DebugOnly') {
+    // DebugOnly UE 5.9 nodes emit empty output + clear warning
+    if (def.visibility === 'DebugOnly') {
       nodeOutputs.set(node.id, { skeleton: [] });
-      nodeMetrics[node.id] =
-        def.visibility === 'Deprecated' ? 'Deprecated (Empty)' : 'DebugOnly';
+      nodeMetrics[node.id] = 'DebugOnly';
       recordInspection(
         node,
         'warning',
@@ -1587,20 +1548,6 @@ export function evaluatePVEGraph(graph: PVEGraph): PVEGeneratedTree {
     }
 
     switch (node.type) {
-      case 'preset': {
-        const meta = node.params as PresetNodeParams;
-        nodeOutputs.set(node.id, { recipe: meta, presetMeta: meta });
-        nodeMetrics[node.id] = `Seed #${meta.seed}`;
-        recordInspection(
-          node,
-          'ok',
-          `${meta.speciesName} (${meta.barkStyle})`,
-          ['recipe'],
-          {},
-          [`Bark: ${meta.barkStyle}`, `Seed: ${meta.seed}`]
-        );
-        break;
-      }
       case 'pointScatter': {
         const p = node.params as PointScatterNodeParams;
         const rng = new SeededRNG(Math.round(p.seed));
@@ -1635,7 +1582,7 @@ export function evaluatePVEGraph(graph: PVEGraph): PVEGeneratedTree {
       }
       case 'seedGenerator': {
         const p = node.params as SeedGeneratorNodeParams;
-        const ptsIn = (readInput(node.id, 'in_points') ?? readInput(node.id, 'in_pts'))?.pcgPoints;
+        const ptsIn = readInput(node.id, 'in_points')?.pcgPoints;
         const seedPoints =
           ptsIn && ptsIn.length > 0 ? ptsIn : [v3(0, 0, 0)];
         nodeOutputs.set(node.id, { seedPoints });
@@ -1651,27 +1598,26 @@ export function evaluatePVEGraph(graph: PVEGraph): PVEGeneratedTree {
         break;
       }
       case 'grower': {
-        const recipeStream = readInput(node.id, 'in_recipe');
+        const seedStream = readInput(node.id, 'in_seed');
         const settingsStreams = readMultiInputs(node.id, 'in_settings');
         const mergedParams = mergeTypedSettings(
           settingsStreams,
           node.params as unknown as Record<string, unknown>
         ) as unknown as GrowerNodeParams;
-        const recipeMeta = recipeStream?.recipe ?? recipeStream?.presetMeta;
-        const seedPoints = recipeStream?.seedPoints;
-        const seedOffset = recipeMeta ? recipeMeta.seed % 997 : 0;
+        const seedPoints = seedStream?.seedPoints;
+        const seedOffset = defaultPresetMeta.seed % 997;
         const skel = generateGrowerSkeleton(mergedParams, seedOffset, seedPoints);
         const activeCount = skel.filter((b) => !b.prunedByCarve).length;
         nodeOutputs.set(node.id, {
           skeleton: skel,
-          presetMeta: recipeMeta,
+          presetMeta: defaultPresetMeta,
         });
         nodeMetrics[node.id] = `${activeCount} bones`;
         recordInspection(
           node,
           'ok',
           `Generated ${activeCount} hierarchical bones (${mergedParams.generations} gens)`,
-          ['skeleton', 'growerParams'],
+          ['growthData', 'growerParams'],
           { bones: skel.length, activeBones: activeCount },
           skel.slice(0, 3).map((b) => `Bone #${b.id} G${b.generation} r=${(b.radiusStart * 100).toFixed(1)}cm`)
         );
@@ -1680,8 +1626,7 @@ export function evaluatePVEGraph(graph: PVEGraph): PVEGeneratedTree {
       case 'graftPalette': {
         const donorStream =
           readInput(node.id, 'in_graft0') ??
-          readInput(node.id, 'in_graft1') ??
-          readInput(node.id, 'in_donor');
+          readInput(node.id, 'in_graft1');
         const p = node.params as GraftPaletteNodeParams;
         const donorSkel = donorStream?.skeleton ?? [];
         nodeOutputs.set(node.id, {
@@ -1701,7 +1646,6 @@ export function evaluatePVEGraph(graph: PVEGraph): PVEGeneratedTree {
         );
         break;
       }
-      case 'grafter':
       case 'graftDistributor': {
         const hostStream = readInput(node.id, 'in_skel');
         const graftPalStream = readInput(node.id, 'in_graft_pal');
@@ -1709,7 +1653,7 @@ export function evaluatePVEGraph(graph: PVEGraph): PVEGeneratedTree {
         if (!hostStream?.skeleton) {
           nodeOutputs.set(node.id, { skeleton: [] });
           nodeMetrics[node.id] = 'No Input';
-          recordInspection(node, 'warning', 'Missing Host GrowthData input.', ['skeleton'], { bones: 0 });
+          recordInspection(node, 'warning', 'Missing Host Growth Data input.', ['growthData'], { bones: 0 });
           break;
         }
         const merged = mergeTypedSettings(
@@ -1732,29 +1676,7 @@ export function evaluatePVEGraph(graph: PVEGraph): PVEGeneratedTree {
           node,
           'ok',
           `Added ${added} grafted branch segments`,
-          ['skeleton'],
-          { bones: out.length, activeBones: out.filter((b) => !b.prunedByCarve).length }
-        );
-        break;
-      }
-      case 'twist': {
-        const skelStream = readInput(node.id, 'in_skel');
-        if (!skelStream?.skeleton) {
-          nodeOutputs.set(node.id, { skeleton: [] });
-          nodeMetrics[node.id] = 'No Input';
-          recordInspection(node, 'warning', 'Missing Skeleton input.', ['skeleton'], { bones: 0 });
-          break;
-        }
-        const p = node.params as TwistNodeParams;
-        const out = cloneBones(skelStream.skeleton);
-        applyTwistAndNoise(out, p, skelStream.presetMeta?.seed ?? defaultPresetMeta.seed);
-        nodeOutputs.set(node.id, { ...skelStream, skeleton: out });
-        nodeMetrics[node.id] = `${p.trunkTwistTurns.toFixed(2)} turns`;
-        recordInspection(
-          node,
-          'ok',
-          `Studio torsion: ${p.trunkTwistTurns.toFixed(2)} turns`,
-          ['skeleton'],
+          ['growthData'],
           { bones: out.length, activeBones: out.filter((b) => !b.prunedByCarve).length }
         );
         break;
@@ -1775,7 +1697,7 @@ export function evaluatePVEGraph(graph: PVEGraph): PVEGeneratedTree {
           node,
           'ok',
           `Scaled ${p.globalScale.toFixed(2)}x (spread ${p.crownSpreadScale.toFixed(2)}x)`,
-          ['skeleton'],
+          ['growthData'],
           { bones: out.length, activeBones: out.filter((b) => !b.prunedByCarve).length }
         );
         break;
@@ -1796,7 +1718,7 @@ export function evaluatePVEGraph(graph: PVEGraph): PVEGeneratedTree {
           node,
           'ok',
           `${p.mode ?? 'combined'} tropism applied`,
-          ['skeleton'],
+          ['growthData'],
           { bones: out.length, activeBones: out.filter((b) => !b.prunedByCarve).length }
         );
         break;
@@ -1820,7 +1742,7 @@ export function evaluatePVEGraph(graph: PVEGraph): PVEGeneratedTree {
           node,
           'ok',
           `Carved (${p.mode}): removed ${beforeActive - afterActive} bones, UE 5.9 branch repair cleaned ${repaired} orphaned segments`,
-          ['skeleton'],
+          ['growthData'],
           {
             bones: out.length,
             activeBones: afterActive,
@@ -1829,7 +1751,6 @@ export function evaluatePVEGraph(graph: PVEGraph): PVEGeneratedTree {
         );
         break;
       }
-      case 'prune':
       case 'removeBranches': {
         const skelStream = readInput(node.id, 'in_skel');
         if (!skelStream?.skeleton) {
@@ -1853,7 +1774,7 @@ export function evaluatePVEGraph(graph: PVEGraph): PVEGeneratedTree {
           node,
           'ok',
           `Removed ${beforeActive - afterActive} thin/shaded bones (+${repaired} repaired stubs)`,
-          ['skeleton'],
+          ['growthData'],
           { bones: out.length, activeBones: afterActive, branchesRemovedByRepair: repaired }
         );
         break;
@@ -1874,7 +1795,7 @@ export function evaluatePVEGraph(graph: PVEGraph): PVEGeneratedTree {
           node,
           'ok',
           `Object Interaction (${p.mode} r=${p.radiusM}m)`,
-          ['skeleton'],
+          ['growthData'],
           { bones: out.length, activeBones: out.filter((b) => !b.prunedByCarve).length }
         );
         break;
@@ -1895,7 +1816,7 @@ export function evaluatePVEGraph(graph: PVEGraph): PVEGeneratedTree {
           node,
           'ok',
           `Manual Edit (${p.editMode}) applied`,
-          ['skeleton'],
+          ['growthData'],
           { bones: out.length, activeBones: out.filter((b) => !b.prunedByCarve).length }
         );
         break;
@@ -1915,7 +1836,7 @@ export function evaluatePVEGraph(graph: PVEGraph): PVEGeneratedTree {
           node,
           'ok',
           `Recomputed smooth radial taper from ${p.userTrunkRadiusCm} cm trunk`,
-          ['skeleton'],
+          ['growthData'],
           { bones: out.length, activeBones: out.filter((b) => !b.prunedByCarve).length }
         );
         break;
@@ -1935,7 +1856,7 @@ export function evaluatePVEGraph(graph: PVEGraph): PVEGeneratedTree {
           node,
           'ok',
           `Rotated G>=${p.minGeneration} branches by ${p.angleDeg}° around ${p.axis}`,
-          ['skeleton'],
+          ['growthData'],
           { bones: out.length, activeBones: out.filter((b) => !b.prunedByCarve).length }
         );
         break;
@@ -1956,7 +1877,7 @@ export function evaluatePVEGraph(graph: PVEGraph): PVEGeneratedTree {
           node,
           'ok',
           `Simplified skeleton (-${removed} redundant bones)`,
-          ['skeleton'],
+          ['growthData'],
           { bones: out.length, activeBones: out.filter((b) => !b.prunedByCarve).length }
         );
         break;
@@ -1976,19 +1897,20 @@ export function evaluatePVEGraph(graph: PVEGraph): PVEGeneratedTree {
           node,
           'ok',
           `Adapted trunk/crown to ${p.slopeAngleDeg}° terrain slope`,
-          ['skeleton'],
+          ['growthData'],
           { bones: out.length, activeBones: out.filter((b) => !b.prunedByCarve).length }
         );
         break;
       }
       case 'boneReduction': {
-        const skelStream = readInput(node.id, 'in_skel');
-        if (!skelStream?.skeleton) {
-          nodeOutputs.set(node.id, { skeleton: [] });
+        const meshStream = readInput(node.id, 'in_mesh');
+        if (!meshStream?.skeleton) {
+          nodeOutputs.set(node.id, { skeleton: [], mesh: emptyMesh() });
+          nodeMetrics[node.id] = 'No Mesh Input';
           break;
         }
         const p = node.params as BoneReductionNodeParams;
-        const out = cloneBones(skelStream.skeleton);
+        const out = cloneBones(meshStream.skeleton);
         const activeCount = out.filter((b) => !b.prunedByCarve).length;
         const reducedCount = Math.max(
           1,
@@ -1998,7 +1920,7 @@ export function evaluatePVEGraph(graph: PVEGraph): PVEGeneratedTree {
           )
         );
         nodeOutputs.set(node.id, {
-          ...skelStream,
+          ...meshStream,
           skeleton: out,
           reducedBoneTarget: reducedCount,
         });
@@ -2007,8 +1929,13 @@ export function evaluatePVEGraph(graph: PVEGraph): PVEGeneratedTree {
           node,
           'ok',
           `Reduced skeletal bone budget from ${activeCount} -> ${reducedCount} (max ${p.maxActiveBones})`,
-          ['skeleton'],
-          { bones: activeCount, activeBones: reducedCount }
+          ['mesh'],
+          {
+            bones: activeCount,
+            activeBones: reducedCount,
+            triangles: meshStream.mesh?.triangleCount,
+            foliageInstances: meshStream.foliageInstances?.length,
+          }
         );
         break;
       }
@@ -2060,12 +1987,12 @@ export function evaluatePVEGraph(graph: PVEGraph): PVEGeneratedTree {
             mesh: emptyMesh(),
             meshParams: localMeshParams,
           });
-          nodeMetrics[node.id] = 'No Skeleton';
+          nodeMetrics[node.id] = 'No Growth Input';
           recordInspection(
             node,
             'warning',
-            'Mesh Builder received an empty skeleton.',
-            ['mesh', 'skeleton'],
+            'Mesh Builder received an empty Growth Data stream.',
+            ['mesh'],
             { vertices: 0, triangles: 0 }
           );
           break;
@@ -2082,8 +2009,8 @@ export function evaluatePVEGraph(graph: PVEGraph): PVEGeneratedTree {
         recordInspection(
           node,
           'ok',
-          `Swept ${built.vertexCount.toLocaleString()} vertices / ${built.triangleCount.toLocaleString()} triangles`,
-          ['mesh', 'skeleton'],
+          `Swept ${built.vertexCount.toLocaleString()} vertices / ${built.triangleCount.toLocaleString()} triangles (Mesh Data)`,
+          ['mesh'],
           {
             bones: outSkel.length,
             activeBones: outSkel.filter((b) => !b.prunedByCarve).length,
@@ -2108,25 +2035,27 @@ export function evaluatePVEGraph(graph: PVEGraph): PVEGeneratedTree {
         break;
       }
       case 'foliageDistributor': {
-        const skelStream = readInput(node.id, 'in_skel');
+        const meshStream = readInput(node.id, 'in_mesh');
         const palStream = readInput(node.id, 'in_pal')?.foliagePalette;
-        const prevFoliageStream = readInput(node.id, 'in_prev_foliage');
         const settingsStreams = readMultiInputs(node.id, 'in_settings');
 
-        if (!skelStream?.skeleton || !palStream || skelStream.skeleton.length === 0) {
-          const fallbackPrev = prevFoliageStream?.foliageInstances ?? [];
+        if (!meshStream?.skeleton || meshStream.skeleton.length === 0 || !palStream) {
+          const fallbackInstances = meshStream?.foliageInstances ?? [];
           nodeOutputs.set(node.id, {
-            ...skelStream,
-            foliageInstances: fallbackPrev,
-            foliagePalettesList: prevFoliageStream?.foliagePalettesList ?? [],
+            ...meshStream,
+            foliageInstances: fallbackInstances,
+            foliagePalettesList: meshStream?.foliagePalettesList ?? [],
           });
-          nodeMetrics[node.id] = !skelStream?.skeleton ? 'No Skeleton' : 'No Palette';
+          nodeMetrics[node.id] = !meshStream?.skeleton ? 'No Mesh Input' : 'No Palette';
           recordInspection(
             node,
             'warning',
-            !skelStream?.skeleton ? 'Missing Skeleton input.' : 'Missing Foliage Palette input.',
-            ['foliageInstances'],
-            { foliageInstances: fallbackPrev.length }
+            !meshStream?.skeleton ? 'Missing Mesh Data input.' : 'Missing Foliage Palette input.',
+            ['mesh'],
+            {
+              triangles: meshStream?.mesh?.triangleCount ?? 0,
+              foliageInstances: fallbackInstances.length,
+            }
           );
           break;
         }
@@ -2136,21 +2065,21 @@ export function evaluatePVEGraph(graph: PVEGraph): PVEGeneratedTree {
           node.params as unknown as Record<string, unknown>
         ) as unknown as FoliageDistributorNodeParams;
 
-        const prevPalettes = prevFoliageStream?.foliagePalettesList ?? [];
-        const prevInstances = prevFoliageStream?.foliageInstances ?? [];
+        const prevPalettes = meshStream.foliagePalettesList ?? [];
+        const prevInstances = meshStream.foliageInstances ?? [];
         const slotOffset = prevPalettes.reduce((acc, p) => acc + p.slots.length, 0);
         const scattered = distributeFoliage(
-          skelStream.skeleton,
+          meshStream.skeleton,
           palStream,
           mergedDist,
-          skelStream.presetMeta?.seed ?? defaultPresetMeta.seed,
+          meshStream.presetMeta?.seed ?? defaultPresetMeta.seed,
           prevInstances,
           slotOffset,
           node.title
         );
         const combinedPalettes = [...prevPalettes, palStream];
         nodeOutputs.set(node.id, {
-          ...skelStream,
+          ...meshStream,
           foliageInstances: scattered,
           foliagePalettesList: combinedPalettes,
         });
@@ -2159,17 +2088,19 @@ export function evaluatePVEGraph(graph: PVEGraph): PVEGeneratedTree {
         recordInspection(
           node,
           'ok',
-          `Distributed ${newCount} clusters (${scattered.length} cumulative across ${combinedPalettes.length} pass${combinedPalettes.length > 1 ? 'es' : ''})`,
-          ['foliageInstances'],
-          { foliageInstances: scattered.length, slots: palStream.slots.length }
+          `Distributed ${newCount} clusters (${scattered.length} cumulative across ${combinedPalettes.length} pass${combinedPalettes.length > 1 ? 'es' : ''}) -> Mesh Data`,
+          ['mesh'],
+          {
+            triangles: meshStream.mesh?.triangleCount ?? 0,
+            foliageInstances: scattered.length,
+            slots: palStream.slots.length,
+          }
         );
         break;
       }
-      case 'export':
-      case 'output': {
+      case 'export': {
         outputParams = node.params as OutputNodeParams;
         const meshStream = readInput(node.id, 'in_mesh');
-        const folStream = readInput(node.id, 'in_foliage');
 
         if (meshStream?.mesh) branchMesh = meshStream.mesh;
         if (meshStream?.meshParams) meshParams = meshStream.meshParams;
@@ -2178,23 +2109,17 @@ export function evaluatePVEGraph(graph: PVEGraph): PVEGeneratedTree {
         if (meshStream?.reducedBoneTarget !== undefined) {
           explicitReducedBones = meshStream.reducedBoneTarget;
         }
-
         if (meshStream?.skeleton) {
           finalBones = meshStream.skeleton;
-        } else if (folStream?.skeleton) {
-          finalBones = folStream.skeleton;
         }
-        if (folStream?.presetMeta && !meshStream?.presetMeta) {
-          presetMeta = folStream.presetMeta;
+        if (meshStream?.foliageInstances) {
+          foliageInstances = meshStream.foliageInstances;
         }
-        if (folStream?.foliageInstances) {
-          foliageInstances = folStream.foliageInstances;
-        }
-        if (folStream?.foliagePalettesList && folStream.foliagePalettesList.length > 0) {
-          const allSlots = folStream.foliagePalettesList.flatMap((p) => p.slots);
+        if (meshStream?.foliagePalettesList && meshStream.foliagePalettesList.length > 0) {
+          const allSlots = meshStream.foliagePalettesList.flatMap((p) => p.slots);
           const avgSeason =
-            folStream.foliagePalettesList.reduce((s, p) => s + p.seasonality, 0) /
-            folStream.foliagePalettesList.length;
+            meshStream.foliagePalettesList.reduce((s, p) => s + p.seasonality, 0) /
+            meshStream.foliagePalettesList.length;
           paletteParams = { seasonality: avgSeason, slots: allSlots };
         }
 

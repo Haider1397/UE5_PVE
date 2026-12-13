@@ -867,10 +867,6 @@ canvas {
   white-space: nowrap;
 }
 
-.val-migrate-btn {
-  margin-left: auto;
-}
-
 .graph-viewport {
   flex: 1;
   position: relative;
@@ -956,7 +952,6 @@ canvas {
 .pve-node.cat-settings .pve-node-header { border-top: 3px solid #c084fc; }
 .pve-node.cat-utility .pve-node-header { border-top: 3px solid #60a5fa; }
 .pve-node.cat-debug .pve-node-header { border-top: 3px solid #94a3b8; }
-.pve-node.cat-deprecated .pve-node-header { border-top: 3px solid #ef4444; }
 
 .pve-node-select-btn {
   appearance: none;
@@ -1162,11 +1157,6 @@ canvas {
 .exec-badge.exec-dbg {
   background-color: rgba(148, 163, 184, 0.2);
   color: #cbd5e1;
-}
-
-.exec-badge.exec-dep {
-  background-color: rgba(239, 68, 68, 0.2);
-  color: #fca5a5;
 }
 
 .pve-node-header-actions {
@@ -1573,8 +1563,6 @@ canvas {
 }
 
 .map-status-exact { color: #6ee7b7; font-weight: 700; }
-.map-status-approximated { color: #fcd34d; font-weight: 700; }
-.map-status-deprecated,
 .map-status-unsupported { color: #fca5a5; font-weight: 700; }
 
 .ue5-file-list {

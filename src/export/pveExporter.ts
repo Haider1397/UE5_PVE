@@ -10,7 +10,7 @@ import type {
   Vec3,
 } from '../types/pve';
 import { migratePVEGraph } from '../pve/migration';
-import { getNodeDefinition } from '../pve/nodeRegistry';
+import { buildUE59SettingsObject, getNodeDefinition } from '../pve/nodeRegistry';
 import {
   collectUpstreamNodeIds,
   findTargetSinkNode,
@@ -47,8 +47,8 @@ export function toUE5Quat(q: Quat): Quat {
 
 /**
  * Generates a pre-import Unreal Engine 5.9.0 mapping report for a PVE graph,
- * identifying exact UE 5.9 nodes, Studio-native approximations, deprecated/debug
- * blockers, Dynamic Wind skeletal requirements, and required Unreal plugins.
+ * validating native class coverage, DebugOnly blockers, Dynamic Wind skeletal requirements,
+ * and required Unreal plugins.
  */
 export function generatePreImportMappingReport(graph: PVEGraph): PVEMappingReport {
   const validation = validatePVEGraph(graph);
@@ -60,7 +60,6 @@ export function generatePreImportMappingReport(graph: PVEGraph): PVEMappingRepor
   const items: PVEMappingReportItem[] = [];
   const blockers: string[] = [];
   let exactCount = 0;
-  let approximatedCount = 0;
   let unsupportedCount = 0;
 
   for (const err of validation.errors) {
@@ -71,19 +70,7 @@ export function generatePreImportMappingReport(graph: PVEGraph): PVEMappingRepor
     if (!activeUpstream.has(node.id) || !node.enabled) continue;
     const def = getNodeDefinition(node.type);
 
-    if (def.visibility === 'Deprecated') {
-      unsupportedCount += 1;
-      items.push({
-        nodeId: node.id,
-        studioType: node.type,
-        unrealClass: def.unrealClass,
-        status: 'deprecated',
-        detail: `Deprecated UE 5.7 stub (${def.unrealClass}) produces empty output in UE 5.9.0. Run "Migrate Legacy 5.7" before import.`,
-      });
-      blockers.push(
-        `Node "${node.title}" is a deprecated UE 5.7 stub (${def.unrealClass}); migrate to Grower/Export before native UE 5.9.0 import.`
-      );
-    } else if (def.visibility === 'DebugOnly') {
+    if (def.visibility === 'DebugOnly') {
       unsupportedCount += 1;
       items.push({
         nodeId: node.id,
@@ -95,36 +82,6 @@ export function generatePreImportMappingReport(graph: PVEGraph): PVEMappingRepor
       blockers.push(
         `DebugOnly node "${node.title}" (${def.unrealClass}) blocks clean native graph import.`
       );
-    } else if (node.type === 'twist') {
-      approximatedCount += 1;
-      items.push({
-        nodeId: node.id,
-        studioType: node.type,
-        unrealClass: 'UPVManualEditSettings (Studio Twist Approx)',
-        status: 'approximated',
-        detail:
-          'Studio-native Twist & Noise has no exact 1:1 UE 5.9 node; importer maps torsion parameters onto UPVManualEditSettings / Grower noise.',
-      });
-    } else if (node.type === 'preset') {
-      approximatedCount += 1;
-      items.push({
-        nodeId: node.id,
-        studioType: node.type,
-        unrealClass: 'UPVGrowerSettings (Species Metadata Seed)',
-        status: 'approximated',
-        detail:
-          'Studio Species Recipe transfers seed & bark palette metadata onto the downstream Grower & MeshBuilder nodes.',
-      });
-    } else if (node.type === 'output') {
-      exactCount += 1;
-      items.push({
-        nodeId: node.id,
-        studioType: node.type,
-        unrealClass: 'UPVExportSettings',
-        status: 'exact',
-        detail:
-          'Legacy v1 Output node upgrades cleanly to UE 5.9 UPVExportSettings (FPVExportParams + UPVWindSettings).',
-      });
     } else if (def.executionSupport.mappedToUnreal) {
       exactCount += 1;
       items.push({
@@ -152,7 +109,6 @@ export function generatePreImportMappingReport(graph: PVEGraph): PVEMappingRepor
     hasBlockers: blockers.length > 0,
     blockers,
     exactCount,
-    approximatedCount,
     unsupportedCount,
     missingDependencies: [
       'ProceduralVegetationEditor',
@@ -236,7 +192,24 @@ export function buildPVECustomFile(tree: PVEGeneratedTree): PVECustomFile {
     windPhase: Number(inst.windPhase.toFixed(3)),
   }));
 
-  const mappingReport = generatePreImportMappingReport(tree.graph);
+  // Ensure every node carries canonical UE 5.9 class & structured settings in exported .pve
+  const enrichedGraph: PVEGraph = {
+    ...tree.graph,
+    schemaVersion: '2.0.0',
+    nodes: tree.graph.nodes.map((node) => {
+      const def = getNodeDefinition(node.type);
+      return {
+        ...node,
+        unrealClass: def.unrealClass,
+        ue59Settings: buildUE59SettingsObject(
+          node.type,
+          node.params as Record<string, unknown>
+        ),
+      };
+    }),
+  };
+
+  const mappingReport = generatePreImportMappingReport(enrichedGraph);
 
   return {
     magic: 'PVE_STUDIO_ASSET',
@@ -251,7 +224,7 @@ export function buildPVECustomFile(tree: PVEGeneratedTree): PVECustomFile {
       barkStyle: tree.presetMeta.barkStyle,
       seed: tree.presetMeta.seed,
     },
-    graph: tree.graph,
+    graph: enrichedGraph,
     stats: tree.stats,
     skeleton: {
       boneCount: ueBones.length,
@@ -297,7 +270,7 @@ export function buildPVECustomFile(tree: PVEGeneratedTree): PVECustomFile {
         tree.outputParams.collisionGeneration ?? 'TrunkOnly',
       dynamicWindEnabled: tree.outputParams.dynamicWindEnabled !== false,
       windSettingsAsset:
-        tree.outputParams.windSettingsAsset ?? 'DefaultWindSettings',
+        tree.outputParams.windSettingsAsset ?? '/ProceduralVegetation/Wind/DA_PVE_DefaultWind',
       contentBrowserFolder:
         tree.outputParams.contentBrowserFolder ?? '/Game/PVEStudio/Generated',
       meshName: tree.outputParams.meshName ?? `PVE_${tree.presetMeta.presetId}`,
@@ -330,8 +303,8 @@ function assertFiniteVec3(v: unknown, label: string): void {
 }
 
 /**
- * Strictly validates .pve JSON payloads (both v1.0.0 and v2.0.0), enforces coordinate/numeric
- * bounds & mesh buffer integrity, and migrates loaded graphs to UE 5.9.0 schema while keeping IDs.
+ * Strictly validates .pve JSON payloads, enforces coordinate/numeric
+ * bounds & mesh buffer integrity, and normalizes loaded graphs to UE 5.9.0 schema.
  */
 export function parsePVEFile(jsonText: string): PVEGraph {
   let parsed: Partial<PVECustomFile>;

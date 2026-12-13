@@ -13,11 +13,7 @@ export function findTargetSinkNode(graph: PVEGraph): PVENode | null {
     const explicit = graph.nodes.find((n) => n.id === graph.activeExportNodeId);
     if (explicit) return explicit;
   }
-  const exportNode = graph.nodes.find((n) => n.type === 'export');
-  if (exportNode) return exportNode;
-  const outputNode = graph.nodes.find((n) => n.type === 'output');
-  if (outputNode) return outputNode;
-  return null;
+  return graph.nodes.find((n) => n.type === 'export') ?? null;
 }
 
 export function collectUpstreamNodeIds(graph: PVEGraph, sinkNodeId: string): Set<string> {
@@ -161,16 +157,6 @@ export function validatePVEGraph(graph: PVEGraph): PVEValidationResult {
   for (const node of graph.nodes) {
     const def = getNodeDefinition(node.type);
 
-    if (def.visibility === 'Deprecated') {
-      issues.push({
-        id: `val_dep_${node.id}`,
-        severity: 'warning',
-        code: 'DEPRECATED_NODE',
-        message: `"${node.title}" (${def.unrealClass}) is deprecated from UE 5.7 and emits no output in UE 5.9.0. Use "Migrate Legacy 5.7" to convert to Grower / Export.`,
-        nodeId: node.id,
-      });
-    }
-
     if (def.visibility === 'DebugOnly') {
       issues.push({
         id: `val_dbg_${node.id}`,
@@ -183,7 +169,6 @@ export function validatePVEGraph(graph: PVEGraph): PVEValidationResult {
 
     if (
       def.executionSupport.referenceOnly &&
-      def.visibility !== 'Deprecated' &&
       def.visibility !== 'DebugOnly' &&
       activeUpstream.has(node.id)
     ) {
@@ -227,21 +212,19 @@ export function validatePVEGraph(graph: PVEGraph): PVEValidationResult {
       id: 'val_no_export',
       severity: 'error',
       code: 'DISCONNECTED_EXPORT',
-      message: 'Graph has no Export or Output node. Add an Export (PVExportSettings) node.',
+      message: 'Graph has no Export node. Add an Export (UPVExportSettings) node.',
     });
   } else {
     const outParams = sinkNode.params as OutputNodeParams;
-    const hasMeshOrSkelInput = graph.connections.some(
-      (c) =>
-        c.toNodeId === sinkNode.id &&
-        (c.toPinId === 'in_mesh' || c.toPinId === 'in_skel')
+    const hasMeshInput = graph.connections.some(
+      (c) => c.toNodeId === sinkNode.id && c.toPinId === 'in_mesh'
     );
-    if (!hasMeshOrSkelInput) {
+    if (!hasMeshInput) {
       issues.push({
         id: `val_sink_disc_${sinkNode.id}`,
         severity: 'warning',
         code: 'DISCONNECTED_EXPORT',
-        message: `"${sinkNode.title}" has no Mesh / GrowthData wired into it.`,
+        message: `"${sinkNode.title}" has no Mesh Data wired into its In pin.`,
         nodeId: sinkNode.id,
       });
     }

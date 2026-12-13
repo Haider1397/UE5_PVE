@@ -42,7 +42,6 @@ export interface NodeGraphEditorCallbacks {
   ) => void;
   onDeleteConnection: (connectionId: string) => void;
   onAutoLayout: () => void;
-  onMigrateLegacy57?: () => void;
 }
 
 const NODE_WIDTH = 220;
@@ -51,19 +50,15 @@ const PIN_ROW_START_Y = 62;
 const PIN_ROW_HEIGHT = 22;
 
 const STREAM_COLORS: Record<PVEPinStreamType, string> = {
-  recipe: '#38bdf8',
   pcgPoints: '#22d3ee',
-  growthData: '#34d399',
-  skeleton: '#34d399',
+  growthData: '#efefef',
   graftPalette: '#f97316',
-  foliagePalette: '#a78bfa',
-  foliageInstances: '#4ade80',
-  mesh: '#fbbf24',
+  foliagePalette: '#00ff00',
+  mesh: '#03eaea',
   plantProfile: '#fb7185',
-  trunkTexture: '#d97706',
+  trunkTexture: '#f59e0b',
   settings: '#c084fc',
   growerParams: '#60a5fa',
-  output: '#f472b6',
 };
 
 const CATEGORY_CLASS: Record<PVENode['category'], string> = {
@@ -76,19 +71,14 @@ const CATEGORY_CLASS: Record<PVENode['category'], string> = {
   Settings: 'cat-settings',
   Utility: 'cat-utility',
   Debug: 'cat-debug',
-  Deprecated: 'cat-deprecated',
 };
 
 function getExecBadgeLabel(def: PVENodeDefinition): { text: string; cls: string } {
-  if (def.visibility === 'Deprecated') return { text: '5.7 Dep', cls: 'exec-dep' };
   if (def.visibility === 'DebugOnly') return { text: 'Debug', cls: 'exec-dbg' };
-  if (def.visibility === 'StudioCompatibility' && !def.executionSupport.mappedToUnreal) {
-    return { text: 'Studio', cls: 'exec-studio' };
-  }
   if (def.executionSupport.referenceOnly) {
-    return { text: 'UE5 Ref', cls: 'exec-ref' };
+    return { text: 'UE 5.9 Ref', cls: 'exec-ref' };
   }
-  return { text: 'UE5+Web', cls: 'exec-full' };
+  return { text: 'UE 5.9+Web', cls: 'exec-full' };
 }
 
 export class NodeGraphEditor {
@@ -107,7 +97,6 @@ export class NodeGraphEditor {
   private pickerSearchEl: HTMLInputElement;
   private pickerListEl: HTMLElement;
   private includeDebugChk!: HTMLInputElement;
-  private includeDeprecatedChk!: HTMLInputElement;
   private pendingWireCtx: WireSpawnContext | null = null;
   private pickerGraphX = 480;
   private pickerGraphY = 220;
@@ -260,12 +249,12 @@ export class NodeGraphEditor {
     const legend = document.createElement('div');
     legend.className = 'graph-legend';
     const streams: { label: string; stream: PVEPinStreamType }[] = [
-      { label: 'GrowthData / Skeleton', stream: 'growthData' },
-      { label: 'Mesh', stream: 'mesh' },
+      { label: 'Growth Data', stream: 'growthData' },
+      { label: 'Mesh Data', stream: 'mesh' },
       { label: 'PCG Points', stream: 'pcgPoints' },
       { label: 'Graft Palette', stream: 'graftPalette' },
       { label: 'Foliage Palette', stream: 'foliagePalette' },
-      { label: 'Foliage Instances', stream: 'foliageInstances' },
+      { label: 'Plant Profile', stream: 'plantProfile' },
       { label: 'Typed Settings', stream: 'settings' },
     ];
     for (const item of streams) {
@@ -316,7 +305,7 @@ export class NodeGraphEditor {
     const searchEl = document.createElement('input');
     searchEl.type = 'search';
     searchEl.className = 'node-picker-search';
-    searchEl.placeholder = 'Search 53 PVE nodes or UPV* class…';
+    searchEl.placeholder = 'Search 51 PVE nodes or UPV* class…';
     searchEl.setAttribute('aria-label', 'Filter UE 5.9 nodes');
     searchEl.addEventListener('input', () => this.populateNodePickerList());
     searchEl.addEventListener('keydown', (e) => {
@@ -347,10 +336,8 @@ export class NodeGraphEditor {
     };
 
     const dbgFlag = mkFlag('Debug (4)');
-    const depFlag = mkFlag('Deprecated 5.7 (2)');
     this.includeDebugChk = dbgFlag.chk;
-    this.includeDeprecatedChk = depFlag.chk;
-    flagsRow.append(dbgFlag.label, depFlag.label);
+    flagsRow.append(dbgFlag.label);
 
     const listEl = document.createElement('div');
     listEl.className = 'node-picker-list';
@@ -400,7 +387,6 @@ export class NodeGraphEditor {
     const entries = queryNodePickerEntries({
       search: this.pickerSearchEl.value,
       includeDebug: this.includeDebugChk.checked,
-      includeDeprecated: this.includeDeprecatedChk.checked,
       filterCompatibleWithStream: this.pendingWireCtx?.stream,
       filterDirection: this.pendingWireCtx?.direction,
     });
@@ -511,13 +497,10 @@ export class NodeGraphEditor {
     const warnNodeIds = new Set(
       (this.validation?.warnings ?? []).map((i) => i.nodeId).filter(Boolean)
     );
-    const sinkCount = graph.nodes.filter(
-      (n) => n.type === 'export' || n.type === 'output'
-    ).length;
+    const sinkCount = graph.nodes.filter((n) => n.type === 'export').length;
 
     for (const node of graph.nodes) {
-      const isSoleSink =
-        sinkCount <= 1 && (node.type === 'export' || node.type === 'output');
+      const isSoleSink = sinkCount <= 1 && node.type === 'export';
       const card = this.createNodeElement(
         node,
         errorNodeIds.has(node.id),
@@ -534,10 +517,6 @@ export class NodeGraphEditor {
   private renderValidationBar(): void {
     this.validationBarEl.innerHTML = '';
     const v = this.validation;
-    const hasLegacy57 =
-      this.graph?.nodes.some(
-        (n) => n.type === 'presetLoader' || n.type === 'importer' || n.type === 'output'
-      ) ?? false;
 
     const statusPill = document.createElement('span');
     if (!v || (v.errors.length === 0 && v.warnings.length === 0)) {
@@ -577,17 +556,6 @@ export class NodeGraphEditor {
       more.className = 'val-more-count';
       more.textContent = `+${issues.length - 3} more`;
       this.validationBarEl.appendChild(more);
-    }
-
-    if (hasLegacy57 && this.callbacks.onMigrateLegacy57) {
-      const migBtn = document.createElement('button');
-      migBtn.type = 'button';
-      migBtn.className = 'studio-btn studio-btn-sm studio-btn-accent val-migrate-btn';
-      migBtn.textContent = 'Migrate Legacy 5.7 → 5.9';
-      migBtn.title =
-        'Convert deprecated 5.7 PresetLoader / Importer / Output nodes to UE 5.9 Grower & Export';
-      migBtn.addEventListener('click', () => this.callbacks.onMigrateLegacy57?.());
-      this.validationBarEl.appendChild(migBtn);
     }
   }
 
@@ -730,7 +698,7 @@ export class NodeGraphEditor {
     const actionsWrap = document.createElement('div');
     actionsWrap.className = 'pve-node-header-actions';
 
-    if (!isSoleSink && node.type !== 'preset') {
+    if (!isSoleSink && node.type !== 'export') {
       const bypassBtn = document.createElement('button');
       bypassBtn.type = 'button';
       bypassBtn.className = `pve-node-toggle ${node.enabled ? 'on' : 'off'}`;

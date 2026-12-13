@@ -8,7 +8,7 @@ test('crc32 matches standard IEEE 802.3 checksum for "123456789"', () => {
   assert.equal(crc32(bytes), 0xcbf43926);
 });
 
-test('generateUE5PluginFiles emits Zero-Compile UE 5.9.0 Python Editor Plugin + OptionalCppSource', () => {
+test('generateUE5PluginFiles emits Zero-Compile UE 5.9.0 Python Editor Plugin + OptionalCppSource without 5.7/5.8 legacy code', () => {
   const files = generateUE5PluginFiles();
   const paths = files.map((f) => f.path);
 
@@ -47,10 +47,22 @@ test('generateUE5PluginFiles emits Zero-Compile UE 5.9.0 Python Editor Plugin + 
   assert.ok(importerPy.content.includes('ProceduralVegetationEditorSubsystem'));
   assert.ok(importerPy.content.includes('PVWindSettings'));
   assert.ok(importerPy.content.includes('validate_pve_payload'));
+  assert.ok(importerPy.content.includes('UPCGSubgraphSettings'));
+  assert.ok(importerPy.content.includes('UPCGCreateAttributeSetSettings'));
+  assert.ok(importerPy.content.includes('UPCGMetadataMathsSettings'));
+  assert.ok(importerPy.content.includes('_apply_struct_dict_recursive'));
+  assert.ok(importerPy.content.includes('list_node_types'));
+  assert.equal(importerPy.content.includes('presetLoader'), false);
+  assert.equal(importerPy.content.includes('5.7'), false);
 
   const graphBuilderCpp = files.find((f) => f.path.endsWith('PVEGraphBuilder.cpp'))!;
   assert.equal(graphBuilderCpp.content.includes('bBuildSimpleCollision'), false);
   assert.equal(graphBuilderCpp.content.includes('Memzero(&FnName'), false);
+  assert.equal(graphBuilderCpp.content.includes('presetLoader'), false);
+  assert.ok(graphBuilderCpp.content.includes('UPCGSubgraphSettings'));
+
+  const typesH = files.find((f) => f.path.endsWith('PVEStudioTypes.h'))!;
+  assert.equal(typesH.content.includes('ApproximatedCount'), false);
 
   const bat = files.find((f) => f.path.endsWith('BuildWin64Plugin.bat'))!;
   assert.ok(bat.content.includes('\r\n'));

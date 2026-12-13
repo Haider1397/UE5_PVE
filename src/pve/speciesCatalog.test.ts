@@ -92,12 +92,9 @@ test('All 44 official Quixel Megaplants Fab assets are present with Fab URLs and
   }
 });
 
-test('All 4 non-legacy UE 5.9 example graphs validate and evaluate cleanly', () => {
-  const activeExamples = PVE_EXAMPLE_GRAPHS.filter(
-    (e) => e.id !== 'example_ue57_legacy_migration'
-  );
-  assert.equal(activeExamples.length, 4);
-  for (const ex of activeExamples) {
+test('All 4 UE 5.9 example graphs validate and evaluate cleanly', () => {
+  assert.equal(PVE_EXAMPLE_GRAPHS.length, 4);
+  for (const ex of PVE_EXAMPLE_GRAPHS) {
     const g = cloneGraph(ex.graph);
     const val = validatePVEGraph(g);
     assert.equal(

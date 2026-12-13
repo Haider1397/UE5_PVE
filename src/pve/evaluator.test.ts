@@ -7,28 +7,29 @@ import {
   createPVENode,
 } from './presets';
 import { evaluatePVEGraph, topologicalSortNodes } from './evaluator';
-import { migrateLegacy57PresetGraph } from './migration';
 import type {
   CarveNodeParams,
   FoliageDistributorNodeParams,
   GrowerNodeParams,
-  TwistNodeParams,
+  RotateBranchesNodeParams,
 } from '../types/pve';
 
-test('topologicalSortNodes orders upstream nodes before Output', () => {
+test('topologicalSortNodes orders upstream nodes before Export', () => {
   const graph = cloneGraph(PVE_PRESETS[0].graph);
   const ordered = topologicalSortNodes(graph);
-  const idxPreset = ordered.findIndex((n) => n.id === 'n_preset');
   const idxGrower = ordered.findIndex((n) => n.id === 'n_grower');
+  const idxGraft = ordered.findIndex((n) => n.id === 'n_graft');
+  const idxCarve = ordered.findIndex((n) => n.id === 'n_carve');
   const idxMesh = ordered.findIndex((n) => n.id === 'n_mesh');
   const idxDist = ordered.findIndex((n) => n.id === 'n_distributor');
-  const idxOut = ordered.findIndex((n) => n.id === 'n_output');
+  const idxExport = ordered.findIndex((n) => n.id === 'n_export');
 
-  assert.ok(idxPreset < idxGrower);
-  assert.ok(idxGrower < idxMesh);
-  assert.ok(idxGrower < idxDist);
-  assert.ok(idxMesh < idxOut);
-  assert.ok(idxDist < idxOut);
+  assert.ok(idxGrower >= 0);
+  assert.ok(idxGrower < idxGraft);
+  assert.ok(idxGraft < idxCarve);
+  assert.ok(idxCarve < idxMesh);
+  assert.ok(idxMesh < idxDist);
+  assert.ok(idxDist < idxExport);
 });
 
 test('first 8 curated species presets evaluate deterministically with valid geometry and foliage', () => {
@@ -49,8 +50,10 @@ test('first 8 curated species presets evaluate deterministically with valid geom
   }
 });
 
-test('all 5 UE 5.9 Example Graphs & Migration Fixture execute with expected graph behavior', () => {
-  // 1. Basic direct Grower tree (no Preset node)
+test('all 4 UE 5.9 Example Graphs execute with expected graph behavior', () => {
+  assert.equal(PVE_EXAMPLE_GRAPHS.length, 4);
+
+  // 1. Basic direct Grower tree
   const basic = PVE_EXAMPLE_GRAPHS.find((e) => e.id === 'example_ue59_basic_tree')!;
   const basicTree = evaluatePVEGraph(cloneGraph(basic.graph));
   assert.ok(basicTree.bones.length > 15);
@@ -71,25 +74,15 @@ test('all 5 UE 5.9 Example Graphs & Migration Fixture execute with expected grap
     'Host + Donor grafting example must contain grafted branches'
   );
 
-  // 4. Two-Pass Foliage (Flowers + Leaves)
+  // 4. Two-Pass Foliage (Flowers + Leaves chained through Mesh Data stream)
   const twoPass = PVE_EXAMPLE_GRAPHS.find((e) => e.id === 'example_ue59_two_pass_foliage')!;
   const twoPassTree = evaluatePVEGraph(cloneGraph(twoPass.graph));
   assert.ok(twoPassTree.paletteParams.slots.length >= 2);
   assert.ok(
     twoPassTree.foliageInstances.some((f) => f.slotIndex === 0) &&
       twoPassTree.foliageInstances.some((f) => f.slotIndex === 1),
-    'Two-pass foliage should preserve instances from both palettes'
+    'Two-pass foliage should preserve instances from both Foliage Distributors'
   );
-
-  // 5. Legacy UE 5.7 PresetLoader fixture emits 0 bones before migration and full tree after
-  const legacy = PVE_EXAMPLE_GRAPHS.find((e) => e.id === 'example_ue57_legacy_migration')!;
-  const unmigratedTree = evaluatePVEGraph(cloneGraph(legacy.graph));
-  assert.equal(unmigratedTree.bones.length, 0);
-
-  const migrated = migrateLegacy57PresetGraph(cloneGraph(legacy.graph));
-  const migratedTree = evaluatePVEGraph(migrated.graph);
-  assert.ok(migratedTree.bones.length > 15);
-  assert.ok(migratedTree.branchMesh.triangleCount > 100);
 });
 
 test('Typed Settings node wired to Grower.in_settings overrides Grower target length', () => {
@@ -141,7 +134,7 @@ test('Chain masking reduces overlapping foliage when radius increases', () => {
   const graph = cloneGraph(PVE_PRESETS[1].graph);
   const distNode = graph.nodes.find((n) => n.id === 'n_distributor')!;
   const distParams = distNode.params as FoliageDistributorNodeParams;
-  distParams.distributionMethod = 'botanical';
+  distParams.distributionMethod = 'hormoneBased';
   distParams.chainMaskRadius = 0.05;
   const dense = evaluatePVEGraph(cloneGraph(graph));
 
@@ -167,50 +160,62 @@ test('Grower treeHeight supports uncapped numeric heights (2.4m -> 42m)', () => 
   assert.ok(megaTree.stats.treeHeightMeters > shortTree.stats.treeHeightMeters * 10);
 });
 
-test('Connection-driven evaluation respects disconnected wires and newly added nodes', () => {
+test('Connection-driven evaluation respects disconnected wires and newly added UE 5.9 modifier nodes', () => {
   const graph = cloneGraph(PVE_PRESETS[0].graph);
   const baseline = evaluatePVEGraph(cloneGraph(graph));
   assert.ok(baseline.foliageInstances.length > 0);
 
-  const disconnectedGraph = cloneGraph(graph);
-  disconnectedGraph.connections = disconnectedGraph.connections.filter(
-    (c) => !(c.toNodeId === 'n_output' && c.toPinId === 'in_foliage')
+  // Bypass foliage distributor -> export (wire meshBuilder.out_mesh -> export.in_mesh directly)
+  const leaflessGraph = cloneGraph(graph);
+  leaflessGraph.connections = leaflessGraph.connections.filter(
+    (c) => c.toNodeId !== 'n_export'
   );
-  const leafless = evaluatePVEGraph(disconnectedGraph);
+  leaflessGraph.connections.push({
+    id: 'c_mesh_direct_export',
+    fromNodeId: 'n_mesh',
+    fromPinId: 'out_mesh',
+    toNodeId: 'n_export',
+    toPinId: 'in_mesh',
+    stream: 'mesh',
+  });
+  const leafless = evaluatePVEGraph(leaflessGraph);
   assert.equal(leafless.foliageInstances.length, 0);
   assert.ok(leafless.branchMesh.triangleCount > 0);
 
-  const extraTwist = createPVENode('twist', { x: 850, y: 260 });
-  (extraTwist.params as TwistNodeParams).trunkTwistTurns = 1.25;
-  (extraTwist.params as TwistNodeParams).branchCurlStrength = 0.45;
+  // Insert Rotate Branches modifier between n_carve and n_mesh
+  const extraRot = createPVENode('rotateBranches', { x: 850, y: 260 });
+  (extraRot.params as RotateBranchesNodeParams).angleDeg = 45;
+  (extraRot.params as RotateBranchesNodeParams).axis = 'Y';
 
   const chainedGraph = cloneGraph(graph);
-  chainedGraph.nodes.push(extraTwist);
+  chainedGraph.nodes.push(extraRot);
   chainedGraph.connections = chainedGraph.connections.filter(
     (c) => !(c.fromNodeId === 'n_carve' && c.toNodeId === 'n_mesh')
   );
   chainedGraph.connections.push(
     {
-      id: 'c_to_extra_twist',
+      id: 'c_to_extra_rot',
       fromNodeId: 'n_carve',
       fromPinId: 'out_skel',
-      toNodeId: extraTwist.id,
+      toNodeId: extraRot.id,
       toPinId: 'in_skel',
-      stream: 'skeleton',
+      stream: 'growthData',
     },
     {
-      id: 'c_extra_twist_mesh',
-      fromNodeId: extraTwist.id,
+      id: 'c_extra_rot_mesh',
+      fromNodeId: extraRot.id,
       fromPinId: 'out_skel',
       toNodeId: 'n_mesh',
       toPinId: 'in_skel',
-      stream: 'skeleton',
+      stream: 'growthData',
     }
   );
-  const twisted = evaluatePVEGraph(chainedGraph);
-  assert.equal(twisted.stats.nodeMetrics[extraTwist.id], '1.25 turns');
+  const rotated = evaluatePVEGraph(chainedGraph);
+  assert.equal(rotated.stats.nodeMetrics[extraRot.id], '45° Y');
+  const lateralIdx = rotated.bones.findIndex((b) => b.generation >= 1);
+  assert.ok(lateralIdx >= 0);
   assert.notEqual(
-    twisted.bones[Math.min(5, twisted.bones.length - 1)].end.x,
-    baseline.bones[Math.min(5, baseline.bones.length - 1)].end.x
+    rotated.bones[lateralIdx].end.x,
+    baseline.bones[lateralIdx].end.x
   );
 });

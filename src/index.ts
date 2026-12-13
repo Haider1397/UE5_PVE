@@ -2,7 +2,6 @@ import * as xb from 'xrblocks';
 import type {
   GrowerNodeParams,
   PointScatterNodeParams,
-  PresetNodeParams,
   PVEGeneratedTree,
   PVEGraph,
   PVENode,
@@ -17,8 +16,11 @@ import {
   getPresetById,
   PVE_PRESETS,
 } from './pve/presets';
-import { getNodeDefinition, isPinStreamCompatible } from './pve/nodeRegistry';
-import { migrateLegacy57PresetGraph } from './pve/migration';
+import {
+  buildUE59SettingsObject,
+  getNodeDefinition,
+  isPinStreamCompatible,
+} from './pve/nodeRegistry';
 import { evaluatePVEGraph, topologicalSortNodes } from './pve/evaluator';
 import {
   exportTreeToGLB,
@@ -84,7 +86,6 @@ class PVEStudioApp {
       onExportGLB: () => void this.exportGLB(),
       onDownloadUE5Plugin: () => this.downloadUE5Plugin(),
       onEnterXR: () => void this.enterXR(),
-      onMigrateLegacy57: () => this.migrateLegacy57Graph(),
     });
 
     this.nodeGraphEditor = new NodeGraphEditor({
@@ -108,7 +109,6 @@ class PVEStudioApp {
       onDeleteConnection: (connectionId) =>
         this.deleteConnection(connectionId),
       onAutoLayout: () => this.autoLayoutGraph(),
-      onMigrateLegacy57: () => this.migrateLegacy57Graph(),
     });
     this.ui.workspace.appendChild(this.nodeGraphEditor.element);
     this.bindKeyboardShortcuts();
@@ -191,12 +191,7 @@ class PVEStudioApp {
         if (e.code === 'KeyB' && !mod && !e.altKey) {
           e.preventDefault();
           const node = this.graph.nodes.find((n) => n.id === this.selectedNodeId);
-          if (
-            node &&
-            node.type !== 'preset' &&
-            node.type !== 'output' &&
-            node.type !== 'export'
-          ) {
+          if (node && node.type !== 'export') {
             this.toggleNodeEnabled(node.id, !node.enabled);
           }
           return;
@@ -320,8 +315,8 @@ class PVEStudioApp {
   private duplicateNode(nodeId: string): void {
     const src = this.graph.nodes.find((n) => n.id === nodeId);
     if (!src) return;
-    if (src.type === 'export' || src.type === 'output') {
-      this.ui.showToast('Export / Output sink nodes cannot be duplicated.');
+    if (src.type === 'export') {
+      this.ui.showToast('Export sink node cannot be duplicated.');
       return;
     }
     const copy = JSON.parse(JSON.stringify(src)) as PVENode;
@@ -339,11 +334,9 @@ class PVEStudioApp {
     const idx = this.graph.nodes.findIndex((n) => n.id === nodeId);
     if (idx < 0) return;
     const node = this.graph.nodes[idx];
-    const sinkCount = this.graph.nodes.filter(
-      (n) => n.type === 'export' || n.type === 'output'
-    ).length;
-    if ((node.type === 'export' || node.type === 'output') && sinkCount <= 1) {
-      this.ui.showToast('Graph must retain at least one Export / Output node.');
+    const sinkCount = this.graph.nodes.filter((n) => n.type === 'export').length;
+    if (node.type === 'export' && sinkCount <= 1) {
+      this.ui.showToast('Graph must retain at least one Export node.');
       return;
     }
     this.graph.nodes.splice(idx, 1);
@@ -482,24 +475,6 @@ class PVEStudioApp {
     this.ui.showToast('Auto-arranged PVE node graph');
   }
 
-  private migrateLegacy57Graph(): void {
-    const res = migrateLegacy57PresetGraph(this.graph);
-    this.graph = res.graph;
-    if (!this.graph.nodes.some((n) => n.id === this.selectedNodeId)) {
-      this.selectedNodeId =
-        this.graph.nodes.find((n) => n.type === 'grower')?.id ??
-        this.graph.nodes[0]?.id ??
-        '';
-    }
-    this.reevaluate(true);
-    this.sceneScript.setCameraPreset('hero');
-    this.ui.showToast(
-      res.migrated
-        ? `Migrated ${res.notes.length} legacy 5.7 node(s) to UE 5.9.0.`
-        : 'Graph is already UE 5.9.0 compatible.'
-    );
-  }
-
   private async detectXRSupport(): Promise<void> {
     const xr = (navigator as Navigator & { xr?: XRSystem }).xr;
     if (!xr?.isSessionSupported) return;
@@ -579,15 +554,22 @@ class PVEStudioApp {
 
   private randomizeSeed(): void {
     const nextSeed = Math.floor(1000 + Math.random() * 89000);
-    const presetNode = this.graph.nodes.find((n) => n.type === 'preset');
-    if (presetNode) {
-      (presetNode.params as PresetNodeParams).seed = nextSeed;
+    if (this.graph.speciesMeta) {
+      this.graph.speciesMeta.seed = nextSeed;
     }
     for (const n of this.graph.nodes) {
       if (n.type === 'grower') {
         (n.params as GrowerNodeParams).seed = nextSeed;
+        n.ue59Settings = buildUE59SettingsObject(
+          n.type,
+          n.params as unknown as Record<string, unknown>
+        );
       } else if (n.type === 'pointScatter') {
         (n.params as PointScatterNodeParams).seed = nextSeed;
+        n.ue59Settings = buildUE59SettingsObject(
+          n.type,
+          n.params as unknown as Record<string, unknown>
+        );
       }
     }
     this.reevaluate(false);
@@ -615,6 +597,10 @@ class PVEStudioApp {
     const node = this.graph.nodes.find((n) => n.id === nodeId);
     if (!node) return;
     updater(node);
+    node.ue59Settings = buildUE59SettingsObject(
+      node.type,
+      node.params as unknown as Record<string, unknown>
+    );
     this.generatedTree = evaluatePVEGraph(this.graph);
     this.evalCount += 1;
     this.sceneScript.applyTree(this.generatedTree);
@@ -685,7 +671,7 @@ class PVEStudioApp {
         '';
       this.reevaluate(true);
       this.sceneScript.setCameraPreset('hero');
-      this.ui.showToast(`Imported ${file.name} (UE 5.9.0 migrated)`);
+      this.ui.showToast(`Imported ${file.name} (UE 5.9.0)`);
     } catch (error) {
       this.ui.showToast(
         error instanceof Error ? error.message : 'Failed to parse .pve file.'

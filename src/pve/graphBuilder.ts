@@ -18,7 +18,7 @@ import type {
   ScaleNodeParams,
   TwistNodeParams,
 } from '../types/pve';
-import { getNodeDefinition } from './nodeRegistry';
+import { buildUE59SettingsObject, getNodeDefinition } from './nodeRegistry';
 
 export interface PresetBuildConfig {
   id: string;
@@ -41,226 +41,148 @@ export interface PresetBuildConfig {
   output: OutputNodeParams;
 }
 
+function makeUE59Node(
+  id: string,
+  type: PVENodeType,
+  position: { x: number; y: number },
+  params: Record<string, unknown>,
+  overrides?: { title?: string; subtitle?: string }
+): PVENode {
+  const def = getNodeDefinition(type);
+  const clonedParams = JSON.parse(JSON.stringify(params)) as Record<string, unknown>;
+  return {
+    id,
+    type: def.studioType,
+    unrealClass: def.unrealClass,
+    title: overrides?.title ?? def.displayName,
+    subtitle: overrides?.subtitle ?? def.subtitle,
+    category: def.category,
+    enabled: true,
+    position,
+    inputs: JSON.parse(JSON.stringify(def.inputs)),
+    outputs: JSON.parse(JSON.stringify(def.outputs)),
+    params: clonedParams as PVENodeParams,
+    ue59Settings: buildUE59SettingsObject(def.studioType, clonedParams),
+  };
+}
+
 export function buildStandardPVEGraph(cfg: PresetBuildConfig): PVEGraph {
+  const growerParams: GrowerNodeParams = {
+    ...cfg.grower,
+    seed: cfg.grower.seed ?? cfg.preset.seed,
+  };
+
+  const graftParams: GrafterNodeParams = {
+    mode: 'ParametricSettings',
+    recomputeLight: true,
+    ...cfg.grafter,
+  };
+
+  const gravityParams: GravityNodeParams = {
+    mode: 'combined',
+    direction: { x: 0, y: -1, z: 0 },
+    ...cfg.gravity,
+  };
+
+  const carveParams: CarveNodeParams = {
+    carveAmount: 1.0,
+    carveLengthLimit: cfg.carve.crownRadius,
+    carveRadiusThreshold: 0.008,
+    ...cfg.carve,
+  };
+
+  const distParams: FoliageDistributorNodeParams = {
+    ...cfg.foliageDistributor,
+    distributionMethod: cfg.foliageDistributor.distributionMethod ?? 'hormoneBased',
+  };
+
+  const exportParams: OutputNodeParams = {
+    contentBrowserFolder: '/Game/PVEStudio/Generated',
+    meshName: `PVE_${cfg.id}`,
+    replacePolicy: 'Replace',
+    exportMeshType: 'SkeletalMesh',
+    naniteShapePreservation: 'Voxelize',
+    bCollision: true,
+    collisionGeneration: 'TrunkOnly',
+    windSettingsAsset: '/ProceduralVegetation/Wind/DA_PVE_DefaultWind',
+    dynamicWindEnabled: true,
+    ...cfg.output,
+  };
+
   const nodes: PVENode[] = [
-    {
-      id: 'n_preset',
-      type: 'preset',
-      title: 'Megaplants Data',
-      subtitle: cfg.name,
-      category: 'Input',
-      enabled: true,
-      position: { x: 40, y: 180 },
-      inputs: [],
-      outputs: [{ id: 'out_recipe', label: 'Recipe', stream: 'recipe' }],
-      params: cfg.preset,
-    },
-    {
-      id: 'n_grower',
-      type: 'grower',
-      title: 'PVE Grower',
-      subtitle: 'Botanical Skeleton',
-      category: 'Growth',
-      enabled: true,
-      position: { x: 270, y: 170 },
-      inputs: [
-        { id: 'in_recipe', label: 'Recipe', stream: 'recipe', cardinality: 'single', required: false },
-        { id: 'in_settings', label: 'Typed Settings', stream: 'settings', cardinality: 'multi', required: false },
-      ],
-      outputs: [
-        { id: 'out_skel', label: 'Skeleton', stream: 'skeleton' },
-        { id: 'out_params', label: 'Grower Params', stream: 'growerParams' },
-      ],
-      params: cfg.grower,
-    },
-    {
-      id: 'n_grafter',
-      type: 'grafter',
-      title: 'Graft Distributor',
-      subtitle: 'Secondary Shoots',
-      category: 'Growth',
-      enabled: true,
-      position: { x: 500, y: 170 },
-      inputs: [
-        { id: 'in_skel', label: 'Host', stream: 'skeleton', cardinality: 'single', required: true },
-        { id: 'in_graft_pal', label: 'Graft Palette', stream: 'graftPalette', cardinality: 'single', required: false },
-        { id: 'in_settings', label: 'Typed Settings', stream: 'settings', cardinality: 'multi', required: false },
-      ],
-      outputs: [{ id: 'out_skel', label: 'Skeleton', stream: 'skeleton' }],
-      params: {
-        mode: 'ParametricSettings',
-        recomputeLight: true,
-        ...cfg.grafter,
-      },
-    },
-    {
-      id: 'n_twist',
-      type: 'twist',
-      title: 'Twist & Noise',
-      subtitle: 'Organic Torsion',
-      category: 'Modifier',
-      enabled: true,
-      position: { x: 730, y: 90 },
-      inputs: [{ id: 'in_skel', label: 'Skeleton', stream: 'skeleton', cardinality: 'single', required: true }],
-      outputs: [{ id: 'out_skel', label: 'Skeleton', stream: 'skeleton' }],
-      params: cfg.twist,
-    },
-    {
-      id: 'n_scale',
-      type: 'scale',
-      title: 'PVE Scale',
-      subtitle: 'Proportion & Taper',
-      category: 'Modifier',
-      enabled: true,
-      position: { x: 960, y: 90 },
-      inputs: [{ id: 'in_skel', label: 'Skeleton', stream: 'skeleton', cardinality: 'single', required: true }],
-      outputs: [{ id: 'out_skel', label: 'Skeleton', stream: 'skeleton' }],
-      params: cfg.scale,
-    },
-    {
-      id: 'n_gravity',
-      type: 'gravity',
-      title: 'PVE Gravity',
-      subtitle: 'Droop & Phototropism',
-      category: 'Modifier',
-      enabled: true,
-      position: { x: 730, y: 260 },
-      inputs: [{ id: 'in_skel', label: 'Skeleton', stream: 'skeleton', cardinality: 'single', required: true }],
-      outputs: [{ id: 'out_skel', label: 'Skeleton', stream: 'skeleton' }],
-      params: {
-        mode: 'combined',
-        direction: { x: 0, y: -1, z: 0 },
-        ...cfg.gravity,
-      },
-    },
-    {
-      id: 'n_carve',
-      type: 'carve',
-      title: 'PVE Carve',
-      subtitle: 'Canopy Volume Trim',
-      category: 'Modifier',
-      enabled: true,
-      position: { x: 960, y: 260 },
-      inputs: [{ id: 'in_skel', label: 'Skeleton', stream: 'skeleton', cardinality: 'single', required: true }],
-      outputs: [{ id: 'out_skel', label: 'Skeleton', stream: 'skeleton' }],
-      params: {
-        carveAmount: 1.0,
-        carveLengthLimit: cfg.carve.crownRadius,
-        carveRadiusThreshold: 0.008,
-        ...cfg.carve,
-      },
-    },
-    {
-      id: 'n_mesh',
-      type: 'meshBuilder',
-      title: 'Mesh Builder',
-      subtitle: 'Swept Bark & Bones',
-      category: 'Mesh',
-      enabled: true,
-      position: { x: 1200, y: 130 },
-      inputs: [
-        { id: 'in_skel', label: 'Skeleton', stream: 'skeleton', cardinality: 'single', required: true },
-        { id: 'in_profile', label: 'Plant Profile', stream: 'plantProfile', cardinality: 'single', required: false },
-        { id: 'in_tex', label: 'Trunk Texture', stream: 'trunkTexture', cardinality: 'single', required: false },
-        { id: 'in_settings', label: 'Typed Settings', stream: 'settings', cardinality: 'multi', required: false },
-      ],
-      outputs: [
-        { id: 'out_mesh', label: 'Mesh', stream: 'mesh' },
-        { id: 'out_skel', label: 'Skeleton', stream: 'skeleton' },
-      ],
-      params: cfg.meshBuilder,
-    },
-    {
-      id: 'n_palette',
-      type: 'foliagePalette',
-      title: 'Foliage Palette',
-      subtitle: '3-Slot Botanical Kit',
-      category: 'Foliage',
-      enabled: true,
-      position: { x: 960, y: 420 },
-      inputs: [],
-      outputs: [{ id: 'out_pal', label: 'Palette', stream: 'foliagePalette' }],
-      params: cfg.foliagePalette,
-    },
-    {
-      id: 'n_distributor',
-      type: 'foliageDistributor',
-      title: 'Foliage Distributor',
-      subtitle: 'Chain-Masked Scatter',
-      category: 'Foliage',
-      enabled: true,
-      position: { x: 1200, y: 340 },
-      inputs: [
-        { id: 'in_skel', label: 'Skeleton', stream: 'skeleton', cardinality: 'single', required: true },
-        { id: 'in_pal', label: 'Palette', stream: 'foliagePalette', cardinality: 'single', required: true },
-        { id: 'in_prev_foliage', label: 'Previous Foliage Pass', stream: 'foliageInstances', cardinality: 'single', required: false },
-        { id: 'in_settings', label: 'Typed Settings', stream: 'settings', cardinality: 'multi', required: false },
-      ],
-      outputs: [
-        { id: 'out_foliage', label: 'Foliage', stream: 'foliageInstances' },
-      ],
-      params: cfg.foliageDistributor,
-    },
-    {
-      id: 'n_output',
-      type: 'output',
-      title: 'PVE Export',
-      subtitle: 'UE 5.9 Nanite & Wind',
-      category: 'Output',
-      enabled: true,
-      position: { x: 1450, y: 220 },
-      inputs: [
-        { id: 'in_mesh', label: 'Mesh', stream: 'mesh', cardinality: 'single', required: true },
-        { id: 'in_foliage', label: 'Foliage', stream: 'foliageInstances', cardinality: 'single', required: false },
-      ],
-      outputs: [],
-      params: {
-        contentBrowserFolder: '/Game/PVEStudio/Generated',
-        meshName: `PVE_${cfg.id}`,
-        replacePolicy: 'Replace',
-        exportMeshType: 'SkeletalMesh',
-        naniteShapePreservation: 'Voxelize',
-        bCollision: true,
-        collisionGeneration: 'TrunkOnly',
-        windSettingsAsset: 'DefaultWindSettings',
-        dynamicWindEnabled: true,
-        ...cfg.output,
-      },
-    },
+    makeUE59Node(
+      'n_grower',
+      'grower',
+      { x: 60, y: 170 },
+      growerParams as unknown as Record<string, unknown>,
+      { subtitle: cfg.name }
+    ),
+    makeUE59Node(
+      'n_graft',
+      'graftDistributor',
+      { x: 310, y: 170 },
+      graftParams as unknown as Record<string, unknown>
+    ),
+    makeUE59Node(
+      'n_scale',
+      'scale',
+      { x: 560, y: 90 },
+      cfg.scale as unknown as Record<string, unknown>
+    ),
+    makeUE59Node(
+      'n_gravity',
+      'gravity',
+      { x: 560, y: 270 },
+      gravityParams as unknown as Record<string, unknown>
+    ),
+    makeUE59Node(
+      'n_carve',
+      'carve',
+      { x: 810, y: 170 },
+      carveParams as unknown as Record<string, unknown>
+    ),
+    makeUE59Node(
+      'n_mesh',
+      'meshBuilder',
+      { x: 1060, y: 130 },
+      cfg.meshBuilder as unknown as Record<string, unknown>
+    ),
+    makeUE59Node(
+      'n_palette',
+      'foliagePalette',
+      { x: 1060, y: 360 },
+      cfg.foliagePalette as unknown as Record<string, unknown>
+    ),
+    makeUE59Node(
+      'n_distributor',
+      'foliageDistributor',
+      { x: 1330, y: 210 },
+      distParams as unknown as Record<string, unknown>
+    ),
+    makeUE59Node(
+      'n_export',
+      'export',
+      { x: 1600, y: 210 },
+      exportParams as unknown as Record<string, unknown>
+    ),
   ];
 
   const connections: PVEConnection[] = [
     {
-      id: 'c_preset_grower',
-      fromNodeId: 'n_preset',
-      fromPinId: 'out_recipe',
-      toNodeId: 'n_grower',
-      toPinId: 'in_recipe',
-      stream: 'recipe',
-    },
-    {
-      id: 'c_grower_grafter',
+      id: 'c_grower_graft',
       fromNodeId: 'n_grower',
       fromPinId: 'out_skel',
-      toNodeId: 'n_grafter',
+      toNodeId: 'n_graft',
       toPinId: 'in_skel',
-      stream: 'skeleton',
+      stream: 'growthData',
     },
     {
-      id: 'c_grafter_twist',
-      fromNodeId: 'n_grafter',
-      fromPinId: 'out_skel',
-      toNodeId: 'n_twist',
-      toPinId: 'in_skel',
-      stream: 'skeleton',
-    },
-    {
-      id: 'c_twist_scale',
-      fromNodeId: 'n_twist',
+      id: 'c_graft_scale',
+      fromNodeId: 'n_graft',
       fromPinId: 'out_skel',
       toNodeId: 'n_scale',
       toPinId: 'in_skel',
-      stream: 'skeleton',
+      stream: 'growthData',
     },
     {
       id: 'c_scale_gravity',
@@ -268,7 +190,7 @@ export function buildStandardPVEGraph(cfg: PresetBuildConfig): PVEGraph {
       fromPinId: 'out_skel',
       toNodeId: 'n_gravity',
       toPinId: 'in_skel',
-      stream: 'skeleton',
+      stream: 'growthData',
     },
     {
       id: 'c_gravity_carve',
@@ -276,7 +198,7 @@ export function buildStandardPVEGraph(cfg: PresetBuildConfig): PVEGraph {
       fromPinId: 'out_skel',
       toNodeId: 'n_carve',
       toPinId: 'in_skel',
-      stream: 'skeleton',
+      stream: 'growthData',
     },
     {
       id: 'c_carve_mesh',
@@ -284,15 +206,15 @@ export function buildStandardPVEGraph(cfg: PresetBuildConfig): PVEGraph {
       fromPinId: 'out_skel',
       toNodeId: 'n_mesh',
       toPinId: 'in_skel',
-      stream: 'skeleton',
+      stream: 'growthData',
     },
     {
       id: 'c_mesh_dist',
       fromNodeId: 'n_mesh',
-      fromPinId: 'out_skel',
+      fromPinId: 'out_mesh',
       toNodeId: 'n_distributor',
-      toPinId: 'in_skel',
-      stream: 'skeleton',
+      toPinId: 'in_mesh',
+      stream: 'mesh',
     },
     {
       id: 'c_pal_dist',
@@ -303,20 +225,12 @@ export function buildStandardPVEGraph(cfg: PresetBuildConfig): PVEGraph {
       stream: 'foliagePalette',
     },
     {
-      id: 'c_mesh_out',
-      fromNodeId: 'n_mesh',
+      id: 'c_dist_export',
+      fromNodeId: 'n_distributor',
       fromPinId: 'out_mesh',
-      toNodeId: 'n_output',
+      toNodeId: 'n_export',
       toPinId: 'in_mesh',
       stream: 'mesh',
-    },
-    {
-      id: 'c_dist_out',
-      fromNodeId: 'n_distributor',
-      fromPinId: 'out_foliage',
-      toNodeId: 'n_output',
-      toPinId: 'in_foliage',
-      stream: 'foliageInstances',
     },
   ];
 
@@ -324,6 +238,7 @@ export function buildStandardPVEGraph(cfg: PresetBuildConfig): PVEGraph {
     id: `pve_graph_${cfg.id}`,
     name: `PVE_${cfg.name.replace(/\s+/g, '_')}`,
     presetId: cfg.id,
+    speciesMeta: JSON.parse(JSON.stringify(cfg.preset)) as PresetNodeParams,
     schemaVersion: '2.0.0',
     nodes,
     connections,
@@ -342,13 +257,15 @@ export function createNodeByType(
   const pos = { x: Math.round(position.x), y: Math.round(position.y) };
 
   const def = getNodeDefinition(type);
-
-  // If templateGraph contains a matching node (e.g. to inherit active species FoliagePalette/Grower settings), clone its params
   const matchingTemplate = templateGraph?.nodes.find((n) => n.type === type);
+  const paramsObj = matchingTemplate
+    ? (JSON.parse(JSON.stringify(matchingTemplate.params)) as Record<string, unknown>)
+    : (JSON.parse(JSON.stringify(def.defaultParams)) as Record<string, unknown>);
 
   return {
     id,
     type: def.studioType,
+    unrealClass: def.unrealClass,
     title: def.displayName,
     subtitle: def.subtitle,
     category: def.category,
@@ -356,8 +273,7 @@ export function createNodeByType(
     position: pos,
     inputs: JSON.parse(JSON.stringify(def.inputs)),
     outputs: JSON.parse(JSON.stringify(def.outputs)),
-    params: matchingTemplate
-      ? (JSON.parse(JSON.stringify(matchingTemplate.params)) as PVENodeParams)
-      : (JSON.parse(JSON.stringify(def.defaultParams)) as PVENodeParams),
+    params: paramsObj as PVENodeParams,
+    ue59Settings: buildUE59SettingsObject(def.studioType, paramsObj),
   };
 }

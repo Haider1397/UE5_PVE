@@ -154,7 +154,7 @@ export const PVE_NODE_REGISTRY: PVENodeDefinition[] = [
     unrealHeader: 'Nodes/PVGrowerSettings.h',
     category: 'Growth',
     visibility: 'Authoring',
-    countsTowardConcrete53: true,
+    countsTowardConcrete51: true,
     executionSupport: {
       executableInBrowser: true,
       referenceOnly: false,
@@ -446,7 +446,7 @@ export const PVE_NODE_REGISTRY: PVENodeDefinition[] = [
     unrealHeader: 'SeedPointScatter (PCG Subgraph Asset)',
     category: 'Input',
     visibility: 'Authoring',
-    countsTowardConcrete53: true,
+    countsTowardConcrete51: true,
     executionSupport: {
       executableInBrowser: true,
       referenceOnly: false,
@@ -548,7 +548,7 @@ export const PVE_NODE_REGISTRY: PVENodeDefinition[] = [
     unrealHeader: 'Nodes/PVSeedGeneratorSettings.h',
     category: 'Input',
     visibility: 'Authoring',
-    countsTowardConcrete53: true,
+    countsTowardConcrete51: true,
     executionSupport: {
       executableInBrowser: true,
       referenceOnly: false,
@@ -632,7 +632,7 @@ export const PVE_NODE_REGISTRY: PVENodeDefinition[] = [
     unrealHeader: 'Nodes/PVExtractFromImageSettings.h',
     category: 'Input',
     visibility: 'Authoring',
-    countsTowardConcrete53: true,
+    countsTowardConcrete51: true,
     executionSupport: {
       executableInBrowser: false,
       referenceOnly: true,
@@ -687,7 +687,7 @@ export const PVE_NODE_REGISTRY: PVENodeDefinition[] = [
     unrealHeader: 'Nodes/PVExtractFromMeshSettings.h',
     category: 'Input',
     visibility: 'Authoring',
-    countsTowardConcrete53: true,
+    countsTowardConcrete51: true,
     executionSupport: {
       executableInBrowser: false,
       referenceOnly: true,
@@ -732,7 +732,7 @@ export const PVE_NODE_REGISTRY: PVENodeDefinition[] = [
     unrealHeader: 'Nodes/PVGraftPaletteSettings.h',
     category: 'Growth',
     visibility: 'Authoring',
-    countsTowardConcrete53: true,
+    countsTowardConcrete51: true,
     executionSupport: {
       executableInBrowser: true,
       referenceOnly: false,
@@ -802,7 +802,7 @@ export const PVE_NODE_REGISTRY: PVENodeDefinition[] = [
     unrealHeader: 'Nodes/PVGraftDistributorSettings.h',
     category: 'Growth',
     visibility: 'Authoring',
-    countsTowardConcrete53: true,
+    countsTowardConcrete51: true,
     executionSupport: {
       executableInBrowser: true,
       referenceOnly: false,
@@ -941,7 +941,7 @@ export const PVE_NODE_REGISTRY: PVENodeDefinition[] = [
     unrealHeader: 'Nodes/PVObjectInteractionSettings.h',
     category: 'Modifier',
     visibility: 'Authoring',
-    countsTowardConcrete53: true,
+    countsTowardConcrete51: true,
     executionSupport: {
       executableInBrowser: true,
       referenceOnly: false,
@@ -1016,7 +1016,7 @@ export const PVE_NODE_REGISTRY: PVENodeDefinition[] = [
     unrealHeader: 'Nodes/PVManualEditSettings.h',
     category: 'Modifier',
     visibility: 'Authoring',
-    countsTowardConcrete53: true,
+    countsTowardConcrete51: true,
     executionSupport: {
       executableInBrowser: true,
       referenceOnly: false,
@@ -1029,7 +1029,7 @@ export const PVE_NODE_REGISTRY: PVENodeDefinition[] = [
     parameters: [
       {
         key: 'editMode',
-        unrealPropertyPath: 'EditMode',
+        unrealPropertyPath: 'ManualEditSettings.ManualEditMode',
         label: 'Edit Mode',
         type: 'enum',
         defaultValue: 'TRS',
@@ -1106,7 +1106,7 @@ export const PVE_NODE_REGISTRY: PVENodeDefinition[] = [
     unrealHeader: 'Nodes/PVRecomputePointScaleSettings.h',
     category: 'Modifier',
     visibility: 'Authoring',
-    countsTowardConcrete53: true,
+    countsTowardConcrete51: true,
     executionSupport: {
       executableInBrowser: true,
       referenceOnly: false,
@@ -1169,7 +1169,7 @@ export const PVE_NODE_REGISTRY: PVENodeDefinition[] = [
     unrealHeader: 'Nodes/PVRotateBranchesSettings.h',
     category: 'Modifier',
     visibility: 'Authoring',
-    countsTowardConcrete53: true,
+    countsTowardConcrete51: true,
     executionSupport: {
       executableInBrowser: true,
       referenceOnly: false,
@@ -1255,7 +1255,7 @@ export const PVE_NODE_REGISTRY: PVENodeDefinition[] = [
     unrealHeader: 'Nodes/PVSimplifySettings.h',
     category: 'Modifier',
     visibility: 'Authoring',
-    countsTowardConcrete53: true,
+    countsTowardConcrete51: true,
     executionSupport: {
       executableInBrowser: true,
       referenceOnly: false,
@@ -1306,7 +1306,7 @@ export const PVE_NODE_REGISTRY: PVENodeDefinition[] = [
     unrealHeader: 'Nodes/PVCarveSettings.h',
     category: 'Modifier',
     visibility: 'Authoring',
-    countsTowardConcrete53: true,
+    countsTowardConcrete51: true,
     executionSupport: {
       executableInBrowser: true,
       referenceOnly: false,
@@ -1319,7 +1319,7 @@ export const PVE_NODE_REGISTRY: PVENodeDefinition[] = [
     parameters: [
       {
         key: 'mode',
-        unrealPropertyPath: 'CarveBasis',
+        unrealPropertyPath: 'CarveSettings.CarveBasis',
         label: 'Carve Basis',
         type: 'enum',
         defaultValue: 'dome',
@@ -1338,7 +1338,7 @@ export const PVE_NODE_REGISTRY: PVENodeDefinition[] = [
       },
       {
         key: 'carveAmount',
-        unrealPropertyPath: 'Carve',
+        unrealPropertyPath: 'CarveSettings.Carve',
         label: 'Carve Amount',
         type: 'number',
         defaultValue: 0.25,
@@ -1481,7 +1481,7 @@ export const PVE_NODE_REGISTRY: PVENodeDefinition[] = [
     unrealHeader: 'Nodes/PVGravitySettings.h',
     category: 'Modifier',
     visibility: 'Authoring',
-    countsTowardConcrete53: true,
+    countsTowardConcrete51: true,
     executionSupport: {
       executableInBrowser: true,
       referenceOnly: false,
@@ -1494,7 +1494,7 @@ export const PVE_NODE_REGISTRY: PVENodeDefinition[] = [
     parameters: [
       {
         key: 'mode',
-        unrealPropertyPath: 'Mode',
+        unrealPropertyPath: 'GravitySettings.Mode',
         label: 'Gravity Mode',
         type: 'enum',
         defaultValue: 'combined',
@@ -1508,7 +1508,7 @@ export const PVE_NODE_REGISTRY: PVENodeDefinition[] = [
       },
       {
         key: 'gravityStrength',
-        unrealPropertyPath: 'Gravity',
+        unrealPropertyPath: 'GravitySettings.Gravity',
         label: 'Gravity',
         type: 'number',
         defaultValue: 0.2,
@@ -1551,7 +1551,7 @@ export const PVE_NODE_REGISTRY: PVENodeDefinition[] = [
       },
       {
         key: 'sunUpwardLift',
-        unrealPropertyPath: 'AngleCorrection',
+        unrealPropertyPath: 'GravitySettings.AngleCorrection',
         label: 'Phototropic Lift / Angle Correction',
         type: 'number',
         defaultValue: 0.22,
@@ -1584,7 +1584,7 @@ export const PVE_NODE_REGISTRY: PVENodeDefinition[] = [
     unrealHeader: 'Nodes/PVSlopeSettings.h',
     category: 'Modifier',
     visibility: 'Authoring',
-    countsTowardConcrete53: true,
+    countsTowardConcrete51: true,
     executionSupport: {
       executableInBrowser: true,
       referenceOnly: false,
@@ -1597,7 +1597,7 @@ export const PVE_NODE_REGISTRY: PVENodeDefinition[] = [
     parameters: [
       {
         key: 'slopeAngleDeg',
-        unrealPropertyPath: 'SlopeAngle',
+        unrealPropertyPath: 'SlopeParams.SlopeAngle',
         label: 'Slope Angle',
         type: 'number',
         units: 'deg',
@@ -1613,7 +1613,7 @@ export const PVE_NODE_REGISTRY: PVENodeDefinition[] = [
       },
       {
         key: 'slopeDirectionDeg',
-        unrealPropertyPath: 'SlopeDirection',
+        unrealPropertyPath: 'SlopeParams.SlopeDirection',
         label: 'Slope Direction',
         type: 'number',
         units: 'deg',
@@ -1629,7 +1629,7 @@ export const PVE_NODE_REGISTRY: PVENodeDefinition[] = [
       },
       {
         key: 'bendStrength',
-        unrealPropertyPath: 'BendStrength',
+        unrealPropertyPath: 'SlopeParams.BendStrength',
         label: 'Bend Strength',
         type: 'number',
         defaultValue: 1.6,
@@ -1644,7 +1644,7 @@ export const PVE_NODE_REGISTRY: PVENodeDefinition[] = [
       },
       {
         key: 'trunkPivotPoint',
-        unrealPropertyPath: 'TrunkPivotPoint',
+        unrealPropertyPath: 'SlopeParams.TrunkPivotPoint',
         label: 'Trunk Pivot Point',
         type: 'enum',
         defaultValue: 'Trunk',
@@ -1673,7 +1673,7 @@ export const PVE_NODE_REGISTRY: PVENodeDefinition[] = [
     unrealHeader: 'Nodes/PVScaleSettings.h',
     category: 'Modifier',
     visibility: 'Authoring',
-    countsTowardConcrete53: true,
+    countsTowardConcrete51: true,
     executionSupport: {
       executableInBrowser: true,
       referenceOnly: false,
@@ -1779,7 +1779,7 @@ export const PVE_NODE_REGISTRY: PVENodeDefinition[] = [
     unrealHeader: 'Nodes/PVRemoveBranchesSettings.h',
     category: 'Modifier',
     visibility: 'Authoring',
-    countsTowardConcrete53: true,
+    countsTowardConcrete51: true,
     executionSupport: {
       executableInBrowser: true,
       referenceOnly: false,
@@ -1792,7 +1792,7 @@ export const PVE_NODE_REGISTRY: PVENodeDefinition[] = [
     parameters: [
       {
         key: 'basis',
-        unrealPropertyPath: 'RemovalBasis',
+        unrealPropertyPath: 'BranchRemoveBasis',
         label: 'Removal Basis',
         type: 'enum',
         defaultValue: 'Length',
@@ -2080,7 +2080,7 @@ export const PVE_NODE_REGISTRY: PVENodeDefinition[] = [
     unrealHeader: 'Nodes/PVPlantProfileLoaderSettings.h',
     category: 'Mesh',
     visibility: 'Authoring',
-    countsTowardConcrete53: true,
+    countsTowardConcrete51: true,
     executionSupport: {
       executableInBrowser: true,
       referenceOnly: false,
@@ -2147,7 +2147,7 @@ export const PVE_NODE_REGISTRY: PVENodeDefinition[] = [
     unrealHeader: 'Nodes/PVTrunkTextureSetupSettings.h',
     category: 'Mesh',
     visibility: 'Authoring',
-    countsTowardConcrete53: true,
+    countsTowardConcrete51: true,
     executionSupport: {
       executableInBrowser: true,
       referenceOnly: false,
@@ -2244,7 +2244,7 @@ export const PVE_NODE_REGISTRY: PVENodeDefinition[] = [
     unrealHeader: 'Nodes/PVFoliagePaletteSettings.h',
     category: 'Foliage',
     visibility: 'Authoring',
-    countsTowardConcrete53: true,
+    countsTowardConcrete51: true,
     executionSupport: {
       executableInBrowser: true,
       referenceOnly: false,
@@ -2503,7 +2503,7 @@ export const PVE_NODE_REGISTRY: PVENodeDefinition[] = [
     unrealHeader: 'Nodes/PVBoneReductionSettings.h',
     category: 'Mesh',
     visibility: 'Authoring',
-    countsTowardConcrete53: true,
+    countsTowardConcrete51: true,
     executionSupport: {
       executableInBrowser: true,
       referenceOnly: false,
@@ -2585,7 +2585,7 @@ export const PVE_NODE_REGISTRY: PVENodeDefinition[] = [
     unrealHeader: 'Nodes/PVExportSettings.h',
     category: 'Output',
     visibility: 'Authoring',
-    countsTowardConcrete53: true,
+    countsTowardConcrete51: true,
     executionSupport: {
       executableInBrowser: true,
       referenceOnly: false,
@@ -2600,7 +2600,7 @@ export const PVE_NODE_REGISTRY: PVENodeDefinition[] = [
     parameters: [
       {
         key: 'contentBrowserFolder',
-        unrealPropertyPath: 'ExportParams.ContentBrowserFolder',
+        unrealPropertyPath: 'ExportSettings.ContentBrowserFolder',
         label: 'Content Browser Folder',
         type: 'string',
         defaultValue: '/Game/Vegetation/PVE',
@@ -2609,7 +2609,7 @@ export const PVE_NODE_REGISTRY: PVENodeDefinition[] = [
       },
       {
         key: 'meshName',
-        unrealPropertyPath: 'ExportParams.MeshName',
+        unrealPropertyPath: 'ExportSettings.MeshName',
         label: 'Mesh Asset Name',
         type: 'string',
         defaultValue: 'PVE_ExportedTree',
@@ -2618,7 +2618,7 @@ export const PVE_NODE_REGISTRY: PVENodeDefinition[] = [
       },
       {
         key: 'replacePolicy',
-        unrealPropertyPath: 'ExportParams.ReplacePolicy',
+        unrealPropertyPath: 'ExportSettings.ReplacePolicy',
         label: 'Replace Policy',
         type: 'enum',
         defaultValue: 'Replace',
@@ -2632,7 +2632,7 @@ export const PVE_NODE_REGISTRY: PVENodeDefinition[] = [
       },
       {
         key: 'exportMeshType',
-        unrealPropertyPath: 'ExportParams.ExportMeshType',
+        unrealPropertyPath: 'ExportSettings.ExportMeshType',
         label: 'Export Mesh Type',
         type: 'enum',
         defaultValue: 'SkeletalMesh',
@@ -2645,7 +2645,7 @@ export const PVE_NODE_REGISTRY: PVENodeDefinition[] = [
       },
       {
         key: 'enableNaniteFoliage',
-        unrealPropertyPath: 'ExportParams.bCreateNaniteFoliage',
+        unrealPropertyPath: 'ExportSettings.bCreateNaniteFoliage',
         label: 'Create Nanite Foliage',
         type: 'boolean',
         defaultValue: true,
@@ -2654,7 +2654,7 @@ export const PVE_NODE_REGISTRY: PVENodeDefinition[] = [
       },
       {
         key: 'naniteShapePreservation',
-        unrealPropertyPath: 'ExportParams.NaniteShapePreservation',
+        unrealPropertyPath: 'ExportSettings.NaniteShapePreservation',
         label: 'Nanite Shape Preservation',
         type: 'enum',
         defaultValue: 'Voxelize',
@@ -2670,7 +2670,7 @@ export const PVE_NODE_REGISTRY: PVENodeDefinition[] = [
       },
       {
         key: 'bCollision',
-        unrealPropertyPath: 'ExportParams.bCollision',
+        unrealPropertyPath: 'ExportSettings.bCollision',
         label: 'Generate Static Collision',
         type: 'boolean',
         defaultValue: true,
@@ -2681,7 +2681,7 @@ export const PVE_NODE_REGISTRY: PVENodeDefinition[] = [
       },
       {
         key: 'collisionGeneration',
-        unrealPropertyPath: 'ExportParams.CollisionGeneration',
+        unrealPropertyPath: 'ExportSettings.CollisionGeneration',
         label: 'Skeletal Collision Generation',
         type: 'enum',
         defaultValue: 'TrunkOnly',
@@ -2697,7 +2697,7 @@ export const PVE_NODE_REGISTRY: PVENodeDefinition[] = [
       },
       {
         key: 'dynamicWindEnabled',
-        unrealPropertyPath: 'ExportParams.WindSettings != nullptr',
+        unrealPropertyPath: 'ExportSettings.WindSettings != nullptr',
         label: 'Dynamic Wind Rig (UPVWindSettings)',
         type: 'boolean',
         defaultValue: true,
@@ -2708,7 +2708,7 @@ export const PVE_NODE_REGISTRY: PVENodeDefinition[] = [
       },
       {
         key: 'windSettingsAsset',
-        unrealPropertyPath: 'ExportParams.WindSettings',
+        unrealPropertyPath: 'ExportSettings.WindSettings',
         label: 'WindSettings Asset',
         type: 'string',
         defaultValue: '/ProceduralVegetation/Wind/DA_PVE_DefaultWind',
@@ -2806,7 +2806,7 @@ export const PVE_NODE_REGISTRY: PVENodeDefinition[] = [
     unrealHeader: 'Nodes/PVSaveGrowerPresetSettings.h',
     category: 'Utility',
     visibility: 'Authoring',
-    countsTowardConcrete53: true,
+    countsTowardConcrete51: true,
     executionSupport: {
       executableInBrowser: true,
       referenceOnly: false,
@@ -2841,7 +2841,7 @@ export const PVE_NODE_REGISTRY: PVENodeDefinition[] = [
     unrealHeader: 'Nodes/PVGrowthDataLoaderSettings.h',
     category: 'Input',
     visibility: 'Authoring',
-    countsTowardConcrete53: true,
+    countsTowardConcrete51: true,
     executionSupport: {
       executableInBrowser: true,
       referenceOnly: false,
@@ -2906,7 +2906,7 @@ export const PVE_NODE_REGISTRY: PVENodeDefinition[] = [
     unrealHeader: 'Nodes/PVSubgraphSettings.h',
     category: 'Utility',
     visibility: 'Authoring',
-    countsTowardConcrete53: true,
+    countsTowardConcrete51: true,
     executionSupport: {
       executableInBrowser: false,
       referenceOnly: true,
@@ -2941,7 +2941,7 @@ export const PVE_NODE_REGISTRY: PVENodeDefinition[] = [
     unrealHeader: 'Elements/PCGCreateAttributeSet.h',
     category: 'Utility',
     visibility: 'Authoring',
-    countsTowardConcrete53: false,
+    countsTowardConcrete51: false,
     inheritedFromPCG: true,
     executionSupport: {
       executableInBrowser: true,
@@ -2992,7 +2992,7 @@ export const PVE_NODE_REGISTRY: PVENodeDefinition[] = [
     unrealHeader: 'Elements/Metadata/PCGMetadataMathsOpElement.h',
     category: 'Utility',
     visibility: 'Authoring',
-    countsTowardConcrete53: false,
+    countsTowardConcrete51: false,
     inheritedFromPCG: true,
     executionSupport: {
       executableInBrowser: true,
@@ -3065,7 +3065,7 @@ export const PVE_NODE_REGISTRY: PVENodeDefinition[] = [
     unrealHeader: 'Elements/ControlFlow/PCGMultiSelect.h',
     category: 'Utility',
     visibility: 'Authoring',
-    countsTowardConcrete53: false,
+    countsTowardConcrete51: false,
     inheritedFromPCG: true,
     executionSupport: {
       executableInBrowser: true,
@@ -3698,7 +3698,7 @@ export const PVE_NODE_REGISTRY: PVENodeDefinition[] = [
     unrealHeader: 'Debug/PVGrowthDataDiffSettings.h',
     category: 'Debug',
     visibility: 'DebugOnly',
-    countsTowardConcrete53: true,
+    countsTowardConcrete51: true,
     executionSupport: {
       executableInBrowser: false,
       referenceOnly: true,
@@ -3724,7 +3724,7 @@ export const PVE_NODE_REGISTRY: PVENodeDefinition[] = [
     unrealHeader: 'Debug/PVGrowthDataJsonImporterSettings.h',
     category: 'Debug',
     visibility: 'DebugOnly',
-    countsTowardConcrete53: true,
+    countsTowardConcrete51: true,
     executionSupport: {
       executableInBrowser: false,
       referenceOnly: true,
@@ -3747,7 +3747,7 @@ export const PVE_NODE_REGISTRY: PVENodeDefinition[] = [
     unrealHeader: 'Debug/PVMockTreeImporterSettings.h',
     category: 'Debug',
     visibility: 'DebugOnly',
-    countsTowardConcrete53: true,
+    countsTowardConcrete51: true,
     executionSupport: {
       executableInBrowser: false,
       referenceOnly: true,
@@ -3770,7 +3770,7 @@ export const PVE_NODE_REGISTRY: PVENodeDefinition[] = [
     unrealHeader: 'Debug/PVRecomputeGrowthDataAttributesSettings.h',
     category: 'Debug',
     visibility: 'DebugOnly',
-    countsTowardConcrete53: true,
+    countsTowardConcrete51: true,
     executionSupport: {
       executableInBrowser: false,
       referenceOnly: true,

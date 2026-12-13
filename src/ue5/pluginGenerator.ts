@@ -179,9 +179,6 @@ struct FPVEStudioPreImportReport
     int32 ExactCount = 0;
 
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "PVE|Mapping")
-    int32 ApproximatedCount = 0;
-
-    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "PVE|Mapping")
     int32 UnsupportedCount = 0;
 
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "PVE|Mapping")
@@ -210,9 +207,6 @@ struct FPVEStudioImportOptions
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PVE|UE59")
     bool bCreateNaniteFoliage = true;
-
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PVE|UE59")
-    bool bAllowStudioApproximations = true;
 
     // Strictly separate option for importing baked mesh geometry; NEVER used as silent fallback
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PVE|BakedMesh")
@@ -760,13 +754,12 @@ FString FPVEGraphBuilder::ResolveUnrealSettingsClassName(const FString& StudioNo
 {
     static const TMap<FString, FString> ClassMap = {
         { TEXT("grower"), TEXT("UPVGrowerSettings") },
-        { TEXT("pointScatter"), TEXT("UPCGCreatePointsGridSettings") },
+        { TEXT("pointScatter"), TEXT("UPCGSubgraphSettings") },
         { TEXT("seedGenerator"), TEXT("UPVSeedGeneratorSettings") },
         { TEXT("extractFromImage"), TEXT("UPVExtractFromImageSettings") },
         { TEXT("extractFromMesh"), TEXT("UPVExtractFromMeshSettings") },
         { TEXT("graftPalette"), TEXT("UPVGraftPaletteSettings") },
         { TEXT("graftDistributor"), TEXT("UPVGraftDistributorSettings") },
-        { TEXT("grafter"), TEXT("UPVGraftDistributorSettings") },
         { TEXT("objectInteraction"), TEXT("UPVObjectInteractionSettings") },
         { TEXT("manualEdit"), TEXT("UPVManualEditSettings") },
         { TEXT("recomputePointScale"), TEXT("UPVRecomputePointScaleSettings") },
@@ -777,7 +770,6 @@ FString FPVEGraphBuilder::ResolveUnrealSettingsClassName(const FString& StudioNo
         { TEXT("slope"), TEXT("UPVSlopeSettings") },
         { TEXT("scale"), TEXT("UPVScaleSettings") },
         { TEXT("removeBranches"), TEXT("UPVRemoveBranchesSettings") },
-        { TEXT("prune"), TEXT("UPVRemoveBranchesSettings") },
         { TEXT("meshBuilder"), TEXT("UPVMeshBuilderSettings") },
         { TEXT("plantProfileLoader"), TEXT("UPVPlantProfileLoaderSettings") },
         { TEXT("trunkTextureSetup"), TEXT("UPVTrunkTextureSetupSettings") },
@@ -785,17 +777,36 @@ FString FPVEGraphBuilder::ResolveUnrealSettingsClassName(const FString& StudioNo
         { TEXT("foliageDistributor"), TEXT("UPVFoliageDistributorSettings") },
         { TEXT("boneReduction"), TEXT("UPVBoneReductionSettings") },
         { TEXT("export"), TEXT("UPVExportSettings") },
-        { TEXT("output"), TEXT("UPVExportSettings") },
         { TEXT("saveGrowerPreset"), TEXT("UPVSaveGrowerPresetSettings") },
         { TEXT("growthDataLoader"), TEXT("UPVGrowthDataLoaderSettings") },
         { TEXT("subgraph"), TEXT("UPVSubgraphSettings") },
-        { TEXT("createConstant"), TEXT("UPCGCreateConstantSettings") },
-        { TEXT("attributeMaths"), TEXT("UPCGAttributeMathsSettings") },
+        { TEXT("createConstant"), TEXT("UPCGCreateAttributeSetSettings") },
+        { TEXT("attributeMaths"), TEXT("UPCGMetadataMathsSettings") },
         { TEXT("multiSelect"), TEXT("UPCGMultiSelectSettings") },
-        { TEXT("preset"), TEXT("UPVGrowerSettings") },
-        { TEXT("twist"), TEXT("UPVManualEditSettings") },
-        { TEXT("presetLoader"), TEXT("UPVPresetLoaderSettings") },
-        { TEXT("importer"), TEXT("UPVImporterSettings") },
+        { TEXT("growerPhyllotaxySettings"), TEXT("UPVGrowerPhyllotaxySettings") },
+        { TEXT("growerTrunkGrowthSettings"), TEXT("UPVGrowerTrunkGrowthSettings") },
+        { TEXT("growerPhototropismSettings"), TEXT("UPVGrowerPhototropismSettings") },
+        { TEXT("growerGravitySettings"), TEXT("UPVGrowerGravitySettings") },
+        { TEXT("growerBifurcationSettings"), TEXT("UPVGrowerBifurcationSettings") },
+        { TEXT("growerDirectionalSettings"), TEXT("UPVGrowerDirectionalSettings") },
+        { TEXT("growerFoliageSettings"), TEXT("UPVGrowerFoliageSettings") },
+        { TEXT("growerAuxinSettings"), TEXT("UPVGrowerAuxinSettings") },
+        { TEXT("growerLightSenescenceSettings"), TEXT("UPVGrowerLightSenescenceSettings") },
+        { TEXT("growerAgeSenescenceSettings"), TEXT("UPVGrowerAgeSenescenceSettings") },
+        { TEXT("meshSkeletonShapingSettings"), TEXT("UPVMeshBuilderSkeletonShapingSettings") },
+        { TEXT("meshBranchRadiusSettings"), TEXT("UPVMeshBuilderBranchRadiusSettings") },
+        { TEXT("meshProfileDetailSettings"), TEXT("UPVMeshBuilderProfileDetailSettings") },
+        { TEXT("meshMeshDetailSettings"), TEXT("UPVMeshBuilderMeshDetailSettings") },
+        { TEXT("meshMaterialDetailSettings"), TEXT("UPVMeshBuilderMaterialDetailSettings") },
+        { TEXT("meshDisplacementSettings"), TEXT("UPVMeshBuilderDisplacementSettings") },
+        { TEXT("distParametricSettings"), TEXT("UPVParametricDistributionSettings") },
+        { TEXT("distHormoneBasedSettings"), TEXT("UPVHormoneBasedDistributionSettings") },
+        { TEXT("distVectorSettings"), TEXT("UPVVectorDistributionSettings") },
+        { TEXT("distConditionSettings"), TEXT("UPVConditionDistributionSettings") },
+        { TEXT("growthDataDiff"), TEXT("UPVGrowthDataDiffSettings") },
+        { TEXT("growthDataJsonImporter"), TEXT("UPVGrowthDataJsonImporterSettings") },
+        { TEXT("mockTreeImporter"), TEXT("UPVMockTreeImporterSettings") },
+        { TEXT("recomputeGrowthDataAttributes"), TEXT("UPVRecomputeGrowthDataAttributesSettings") },
     };
     if (const FString* Found = ClassMap.Find(StudioNodeType))
     {
@@ -903,18 +914,22 @@ bool FPVEGraphBuilder::ValidateAndBuildMappingReport(
         NO->TryGetStringField(TEXT("type"), Item.StudioType);
         Item.UnrealClass = ResolveUnrealSettingsClassName(Item.StudioType);
 
-        if (Item.StudioType == TEXT("presetLoader") || Item.StudioType == TEXT("importer"))
+        if (Item.StudioType == TEXT("growthDataDiff")
+            || Item.StudioType == TEXT("growthDataJsonImporter")
+            || Item.StudioType == TEXT("mockTreeImporter")
+            || Item.StudioType == TEXT("recomputeGrowthDataAttributes"))
         {
-            Item.Status = TEXT("deprecated");
-            Item.Detail = TEXT("Deprecated UE 5.7 stub; migrate in PVE Studio before UE 5.9 import.");
+            Item.Status = TEXT("unsupported");
+            Item.Detail = FString::Printf(TEXT("DebugOnly UE 5.9 internal node (%s) cannot be authored in asset graphs."), *Item.UnrealClass);
             OutReport.UnsupportedCount++;
-            OutReport.Blockers.Add(FString::Printf(TEXT("Deprecated 5.7 node '%s' blocks UE 5.9 native import."), *Item.NodeId));
+            OutReport.Blockers.Add(FString::Printf(TEXT("DebugOnly node '%s' (%s) blocks clean UE 5.9 native import."), *Item.NodeId, *Item.UnrealClass));
         }
-        else if (Item.StudioType == TEXT("twist") || Item.StudioType == TEXT("preset"))
+        else if (Item.UnrealClass == TEXT("UPVSettings"))
         {
-            Item.Status = TEXT("approximated");
-            Item.Detail = TEXT("Mapped onto closest UE 5.9 Grower/ManualEdit parameter structure.");
-            OutReport.ApproximatedCount++;
+            Item.Status = TEXT("unsupported");
+            Item.Detail = FString::Printf(TEXT("Unrecognized node type '%s'."), *Item.StudioType);
+            OutReport.UnsupportedCount++;
+            OutReport.Blockers.Add(FString::Printf(TEXT("Unsupported node '%s' (%s) blocks UE 5.9 native import."), *Item.NodeId, *Item.StudioType));
         }
         else
         {
@@ -1103,6 +1118,20 @@ bool FPVEGraphBuilder::BuildNativeProceduralVegetationFromJson(
                     SpawnedNodesById.Add(StudioId, CreatedNode);
                 }
             }
+        }
+
+        if (SpawnedNodesById.Num() == 0)
+        {
+            for (UObject* Obj : CreatedObjectsForRollback)
+            {
+                if (Obj)
+                {
+                    Obj->ClearFlags(RF_Public | RF_Standalone);
+                    Obj->MarkAsGarbage();
+                }
+            }
+            OutError = TEXT("UProceduralVegetationEditorSubsystem did not spawn any graph nodes. Aborted cleanly with zero empty assets left behind.");
+            return false;
         }
 
         if ((*GraphObj)->TryGetArrayField(TEXT("connections"), ConnsArray))
@@ -1479,10 +1508,23 @@ bool UPVEStudioExporterLibrary::ExportProceduralVegetationToPVE(
                         {
                             UObject* NodeObj = InnerObj->GetObjectPropertyValue(Helper.GetRawPtr(i));
                             if (!NodeObj) continue;
+                            const FString ClsName = NodeObj->GetClass()->GetName();
+                            FString StudioType = TEXT("grower");
+                            if (ClsName.Contains(TEXT("MeshBuilder"))) StudioType = TEXT("meshBuilder");
+                            else if (ClsName.Contains(TEXT("FoliagePalette"))) StudioType = TEXT("foliagePalette");
+                            else if (ClsName.Contains(TEXT("FoliageDistributor"))) StudioType = TEXT("foliageDistributor");
+                            else if (ClsName.Contains(TEXT("Export"))) StudioType = TEXT("export");
+                            else if (ClsName.Contains(TEXT("Carve"))) StudioType = TEXT("carve");
+                            else if (ClsName.Contains(TEXT("Gravity"))) StudioType = TEXT("gravity");
+                            else if (ClsName.Contains(TEXT("Scale"))) StudioType = TEXT("scale");
+                            else if (ClsName.Contains(TEXT("BoneReduction"))) StudioType = TEXT("boneReduction");
+                            else if (ClsName.Contains(TEXT("GraftDistributor"))) StudioType = TEXT("graftDistributor");
+                            else if (ClsName.Contains(TEXT("GraftPalette"))) StudioType = TEXT("graftPalette");
                             TSharedRef<FJsonObject> NJson = MakeShared<FJsonObject>();
                             NJson->SetStringField(TEXT("id"), NodeObj->GetName());
-                            NJson->SetStringField(TEXT("type"), TEXT("grower"));
-                            NJson->SetStringField(TEXT("title"), NodeObj->GetClass()->GetName());
+                            NJson->SetStringField(TEXT("type"), StudioType);
+                            NJson->SetStringField(TEXT("unrealClass"), FString::Printf(TEXT("U%s"), *ClsName));
+                            NJson->SetStringField(TEXT("title"), ClsName);
                             NJson->SetStringField(TEXT("subtitle"), TEXT("UE 5.9 Exported Node"));
                             NJson->SetStringField(TEXT("category"), TEXT("Growth"));
                             NJson->SetBoolField(TEXT("enabled"), true);
@@ -1600,12 +1642,14 @@ if not _register_pve_tools_menu():
 
   const pythonScript = `"""
 PVE Studio -> Unreal Engine 5.9.0 Native Python Importer & Round-Trip Exporter
-Runs natively via Epic Games Launcher UE 5.9.0 PythonScriptPlugin — ZERO Visual Studio or C++ compilation needed.
+Runs directly in Epic Games Launcher UE 5.9.0 via PythonScriptPlugin — ZERO Visual Studio or C++ compilation needed.
 Uses UE 5.9.0 UProceduralVegetationEditorSubsystem for native editable UProceduralVegetation graphs,
-Dynamic Wind SkeletalMesh configuration (UPVWindSettings / FPVExportParams), Pre-Import validation, and rollback safety.
+nested FPV*Params struct reflection, canonical GrowthData/MeshData/FoliagePaletteData pin wiring,
+Dynamic Wind SkeletalMesh configuration (UPVWindSettings / FPVExportParams), and rollback safety.
 """
 import ctypes
 from ctypes import wintypes
+import inspect
 import json
 import os
 import re
@@ -1613,13 +1657,12 @@ import unreal
 
 STUDIO_TO_UNREAL_CLASS = {
     "grower": "UPVGrowerSettings",
-    "pointScatter": "UPCGCreatePointsGridSettings",
+    "pointScatter": "UPCGSubgraphSettings",
     "seedGenerator": "UPVSeedGeneratorSettings",
     "extractFromImage": "UPVExtractFromImageSettings",
     "extractFromMesh": "UPVExtractFromMeshSettings",
     "graftPalette": "UPVGraftPaletteSettings",
     "graftDistributor": "UPVGraftDistributorSettings",
-    "grafter": "UPVGraftDistributorSettings",
     "objectInteraction": "UPVObjectInteractionSettings",
     "manualEdit": "UPVManualEditSettings",
     "recomputePointScale": "UPVRecomputePointScaleSettings",
@@ -1630,7 +1673,6 @@ STUDIO_TO_UNREAL_CLASS = {
     "slope": "UPVSlopeSettings",
     "scale": "UPVScaleSettings",
     "removeBranches": "UPVRemoveBranchesSettings",
-    "prune": "UPVRemoveBranchesSettings",
     "meshBuilder": "UPVMeshBuilderSettings",
     "plantProfileLoader": "UPVPlantProfileLoaderSettings",
     "trunkTextureSetup": "UPVTrunkTextureSetupSettings",
@@ -1638,17 +1680,110 @@ STUDIO_TO_UNREAL_CLASS = {
     "foliageDistributor": "UPVFoliageDistributorSettings",
     "boneReduction": "UPVBoneReductionSettings",
     "export": "UPVExportSettings",
-    "output": "UPVExportSettings",
     "saveGrowerPreset": "UPVSaveGrowerPresetSettings",
     "growthDataLoader": "UPVGrowthDataLoaderSettings",
     "subgraph": "UPVSubgraphSettings",
-    "createConstant": "UPCGCreateConstantSettings",
-    "attributeMaths": "UPCGAttributeMathsSettings",
+    "createConstant": "UPCGCreateAttributeSetSettings",
+    "attributeMaths": "UPCGMetadataMathsSettings",
     "multiSelect": "UPCGMultiSelectSettings",
-    "preset": "UPVGrowerSettings",
-    "twist": "UPVManualEditSettings",
-    "presetLoader": "UPVPresetLoaderSettings",
-    "importer": "UPVImporterSettings",
+    "growerPhyllotaxySettings": "UPVGrowerPhyllotaxySettings",
+    "growerTrunkGrowthSettings": "UPVGrowerTrunkGrowthSettings",
+    "growerPhototropismSettings": "UPVGrowerPhototropismSettings",
+    "growerGravitySettings": "UPVGrowerGravitySettings",
+    "growerBifurcationSettings": "UPVGrowerBifurcationSettings",
+    "growerDirectionalSettings": "UPVGrowerDirectionalSettings",
+    "growerFoliageSettings": "UPVGrowerFoliageSettings",
+    "growerAuxinSettings": "UPVGrowerAuxinSettings",
+    "growerLightSenescenceSettings": "UPVGrowerLightSenescenceSettings",
+    "growerAgeSenescenceSettings": "UPVGrowerAgeSenescenceSettings",
+    "meshSkeletonShapingSettings": "UPVMeshBuilderSkeletonShapingSettings",
+    "meshBranchRadiusSettings": "UPVMeshBuilderBranchRadiusSettings",
+    "meshProfileDetailSettings": "UPVMeshBuilderProfileDetailSettings",
+    "meshMeshDetailSettings": "UPVMeshBuilderMeshDetailSettings",
+    "meshMaterialDetailSettings": "UPVMeshBuilderMaterialDetailSettings",
+    "meshDisplacementSettings": "UPVMeshBuilderDisplacementSettings",
+    "distParametricSettings": "UPVParametricDistributionSettings",
+    "distHormoneBasedSettings": "UPVHormoneBasedDistributionSettings",
+    "distVectorSettings": "UPVVectorDistributionSettings",
+    "distConditionSettings": "UPVConditionDistributionSettings",
+    "growthDataDiff": "UPVGrowthDataDiffSettings",
+    "growthDataJsonImporter": "UPVGrowthDataJsonImporterSettings",
+    "mockTreeImporter": "UPVMockTreeImporterSettings",
+    "recomputeGrowthDataAttributes": "UPVRecomputeGrowthDataAttributesSettings",
+}
+
+UNREAL_TO_STUDIO_CLASS = {
+    v[1:] if v.startswith("U") else v: k for k, v in STUDIO_TO_UNREAL_CLASS.items()
+}
+
+DEBUG_ONLY_TYPES = {
+    "growthDataDiff",
+    "growthDataJsonImporter",
+    "mockTreeImporter",
+    "recomputeGrowthDataAttributes",
+}
+
+NODE_DISPLAY_HINTS = {
+    "grower": ["Grower", "PVGrower"],
+    "pointScatter": ["Point Scatter", "PointScatter", "SeedPointScatter", "PCGSubgraph"],
+    "seedGenerator": ["Seed Generator", "SeedGenerator", "PVSeedGenerator"],
+    "extractFromImage": ["Extract From Image", "ExtractFromImage"],
+    "extractFromMesh": ["Extract From Mesh", "ExtractFromMesh"],
+    "graftPalette": ["Graft Palette", "GraftPalette"],
+    "graftDistributor": ["Graft Distributor", "GraftDistributor"],
+    "objectInteraction": ["Object Interaction", "ObjectInteraction"],
+    "manualEdit": ["Manual Edit", "ManualEdit"],
+    "recomputePointScale": ["Recompute Point Scale", "RecomputePointScale"],
+    "rotateBranches": ["Rotate Branches", "RotateBranches"],
+    "simplify": ["Simplify", "PVSimplify"],
+    "carve": ["Carve", "PVCarve"],
+    "gravity": ["Gravity", "PVGravity"],
+    "slope": ["Slope", "PVSlope"],
+    "scale": ["Scale", "PVScale"],
+    "removeBranches": ["Remove Branches", "RemoveBranches"],
+    "meshBuilder": ["Mesh Builder", "MeshBuilder"],
+    "plantProfileLoader": ["Plant Profile Loader", "PlantProfileLoader"],
+    "trunkTextureSetup": ["Trunk Texture Setup", "TrunkTextureSetup"],
+    "foliagePalette": ["Foliage Palette", "FoliagePalette"],
+    "foliageDistributor": ["Foliage Distributor", "FoliageDistributor"],
+    "boneReduction": ["Bone Reduction", "BoneReduction"],
+    "export": ["Export", "PVExport"],
+    "saveGrowerPreset": ["Save Grower Preset", "SaveGrowerPreset"],
+    "growthDataLoader": ["Growth Data Loader", "GrowthDataLoader"],
+    "subgraph": ["Subgraph", "PVSubgraph"],
+    "createConstant": ["Create Constant", "Create Attribute Set", "PCGCreateAttributeSet"],
+    "attributeMaths": ["Attribute Maths", "Metadata Maths", "PCGMetadataMaths"],
+    "multiSelect": ["Multi Select", "MultiSelect", "PCGMultiSelect"],
+}
+
+PIN_CANDIDATES = {
+    "in_seed": ["In", "GrowthData", "Growth Data", "Input", "Seed"],
+    "in_skel": ["In", "GrowthData", "Growth Data", "Input", "Skeleton", "Data In"],
+    "out_skel": ["Out", "GrowthData", "Growth Data", "Output", "Skeleton", "Data Out", "Selected"],
+    "in_points": ["In", "PCGPoints", "PCG Points", "Points", "Input"],
+    "out_points": ["Out", "PCGPoints", "PCG Points", "Points", "Output"],
+    "out_growth": ["Out", "GrowthData", "Growth Data", "Output"],
+    "out_combined": ["CombinedOutput", "Combined Output", "Out", "Growth Data"],
+    "out_plant0": ["Plant 0", "Plant0", "Out"],
+    "in_graft0": ["Graft 0", "Graft0", "In", "Input"],
+    "in_graft1": ["Graft 1", "Graft1", "In"],
+    "in_graft_pal": ["Graft", "Grafts", "GraftPalette", "Graft Palette"],
+    "out_graft_pal": ["Out", "GraftPalette", "Graft Palette", "Graft"],
+    "in_profile": ["Profile", "PlantProfile", "Plant Profile"],
+    "out_profile": ["Out", "Profile", "PlantProfile", "Plant Profile"],
+    "in_tex": ["TrunkTextureSetup", "Trunk Texture Setup", "TrunkTexture", "Trunk Texture"],
+    "out_tex": ["Out", "TrunkTextureSetup", "Trunk Texture Setup", "TrunkTexture", "Trunk Texture"],
+    "in_mesh": ["In", "Mesh", "MeshData", "Mesh Data", "Input"],
+    "out_mesh": ["Out", "Mesh", "MeshData", "Mesh Data", "Output"],
+    "in_pal": ["Foliage", "FoliagePalette", "Foliage Palette", "FoliagePaletteData", "Palette"],
+    "out_pal": ["Out", "Foliage", "FoliagePalette", "Foliage Palette", "FoliagePaletteData"],
+    "in_settings": ["Settings", "Params", "InSettings"],
+    "out_settings": ["Out", "Settings", "TypedSettings"],
+    "out_const": ["Out", "Constant Settings", "Settings"],
+    "out_params": ["Params", "GrowerParams", "Grower Params"],
+    "in_params": ["Params", "GrowerParams", "Grower Params", "In"],
+    "in_opt0": ["Option 0", "Option0", "In", "Input 0"],
+    "in_opt1": ["Option 1", "Option1", "Input 1"],
 }
 
 
@@ -1689,7 +1824,7 @@ def _pick_open_pve_file() -> str:
         ofn.lpstrFile = ctypes.cast(buf, wintypes.LPWSTR)
         ofn.nMaxFile = 4096
         ofn.lpstrTitle = "Import Studio .pve File (UE 5.9.0)"
-        ofn.Flags = 0x00001000 | 0x00000800 | 0x00000008  # FILEMUSTEXIST | PATHMUSTEXIST | NOCHANGEDIR
+        ofn.Flags = 0x00001000 | 0x00000800 | 0x00000008
         if ctypes.windll.comdlg32.GetOpenFileNameW(ctypes.byref(ofn)):
             return buf.value
     return ""
@@ -1705,7 +1840,7 @@ def _pick_save_pve_file(default_name: str = "Exported_Vegetation.pve") -> str:
         ofn.nMaxFile = 4096
         ofn.lpstrDefExt = "pve"
         ofn.lpstrTitle = "Export Native UProceduralVegetation to .pve"
-        ofn.Flags = 0x00000002 | 0x00000800 | 0x00000008  # OVERWRITEPROMPT | PATHMUSTEXIST | NOCHANGEDIR
+        ofn.Flags = 0x00000002 | 0x00000800 | 0x00000008
         if ctypes.windll.comdlg32.GetSaveFileNameW(ctypes.byref(ofn)):
             return buf.value
     return ""
@@ -1719,6 +1854,10 @@ def _sanitize_asset_name(name: str) -> str:
 def _camel_to_snake(name: str) -> str:
     s1 = re.sub(r"(.)([A-Z][a-z]+)", r"\\1_\\2", name)
     return re.sub(r"([a-z0-9])([A-Z])", r"\\1_\\2", s1).lower()
+
+
+def _norm_token(value) -> str:
+    return re.sub(r"[^a-z0-9]", "", str(value).lower())
 
 
 def validate_pve_payload(data: dict) -> dict:
@@ -1735,7 +1874,6 @@ def validate_pve_payload(data: dict) -> dict:
         raise RuntimeError("Graph has no nodes.")
 
     exact_count = 0
-    approx_count = 0
     blockers = []
     items = []
 
@@ -1745,14 +1883,14 @@ def validate_pve_payload(data: dict) -> dict:
         ntype = node.get("type", "")
         nid = node.get("id", "")
         uclass = STUDIO_TO_UNREAL_CLASS.get(ntype, "UPVSettings")
-        if ntype in ("presetLoader", "importer"):
+        if ntype in DEBUG_ONLY_TYPES:
             blockers.append(
-                f"Deprecated UE 5.7 node '{nid}' ({ntype}) blocks UE 5.9 native import. Migrate in PVE Studio first."
+                f"DebugOnly UE 5.9 node '{nid}' ({uclass}) cannot be authored cleanly in asset graphs."
             )
-            items.append((nid, ntype, uclass, "deprecated"))
-        elif ntype in ("twist", "preset"):
-            approx_count += 1
-            items.append((nid, ntype, uclass, "approximated"))
+            items.append((nid, ntype, uclass, "unsupported"))
+        elif ntype not in STUDIO_TO_UNREAL_CLASS:
+            blockers.append(f"Unsupported node type '{ntype}' on node '{nid}'.")
+            items.append((nid, ntype, uclass, "unsupported"))
         else:
             exact_count += 1
             items.append((nid, ntype, uclass, "exact"))
@@ -1771,7 +1909,6 @@ def validate_pve_payload(data: dict) -> dict:
 
     return {
         "exactCount": exact_count,
-        "approxCount": approx_count,
         "items": items,
     }
 
@@ -1783,6 +1920,468 @@ def _resolve_pv_subsystem():
         return None, None
     subsys = unreal.get_editor_subsystem(subsys_cls)
     return subsys, pv_cls
+
+
+def _list_subsystem_methods(subsys) -> list:
+    methods = []
+    for name in dir(subsys):
+        if name.startswith("_"):
+            continue
+        try:
+            attr = getattr(subsys, name)
+            if callable(attr):
+                methods.append(name)
+        except Exception:
+            continue
+    return sorted(methods)
+
+
+def _extract_registered_node_tokens(subsys) -> tuple:
+    raw_items = []
+    fn = getattr(subsys, "list_node_types", None)
+    if not fn:
+        return raw_items, {}
+    try:
+        listed = fn()
+        if listed is not None:
+            raw_items = list(listed)
+    except Exception:
+        return raw_items, {}
+
+    token_index = {}
+    for item in raw_items:
+        candidates = []
+        if isinstance(item, str):
+            candidates.append(item)
+        else:
+            candidates.append(str(item))
+            for attr_name in (
+                "name",
+                "type_name",
+                "node_type",
+                "class_name",
+                "settings_class",
+                "display_name",
+                "title",
+                "get_name",
+            ):
+                try:
+                    val = getattr(item, attr_name, None)
+                    if callable(val):
+                        val = val()
+                    if val is not None:
+                        candidates.append(str(val))
+                except Exception:
+                    pass
+                try:
+                    if hasattr(item, "get_editor_property"):
+                        val = item.get_editor_property(attr_name)
+                        if val is not None:
+                            candidates.append(str(val))
+                except Exception:
+                    pass
+        for cand in candidates:
+            norm = _norm_token(cand)
+            if norm and norm not in token_index:
+                token_index[norm] = item
+    return raw_items, token_index
+
+
+def _build_node_token_candidates(
+    studio_type: str,
+    uclass_name: str,
+    display_name: str,
+    token_index: dict,
+) -> list:
+    short_name = uclass_name[1:] if uclass_name.startswith("U") else uclass_name
+    stripped_pv = re.sub(r"^(PV|PCG)", "", short_name)
+    stripped_pv = re.sub(r"Settings$", "", stripped_pv)
+
+    ordered = []
+    seen = set()
+
+    def _push(tok):
+        if tok is None:
+            return
+        key = (type(tok), str(tok))
+        if key not in seen:
+            seen.add(key)
+            ordered.append(tok)
+
+    # 1. Exact/normalized match against UE 5.9 list_node_types()
+    probe_names = (
+        [uclass_name, short_name, display_name, studio_type, stripped_pv]
+        + NODE_DISPLAY_HINTS.get(studio_type, [])
+    )
+    for probe in probe_names:
+        norm = _norm_token(probe)
+        if norm in token_index:
+            _push(token_index[norm])
+
+    # 2. Unreal UClass object
+    cls_obj = getattr(unreal, short_name, None)
+    if cls_obj is not None:
+        _push(cls_obj)
+
+    # 3. Raw string / FName / script path candidates
+    for s in probe_names:
+        _push(s)
+        _push(unreal.Name(s))
+    _push(f"/Script/ProceduralVegetation.{short_name}")
+    _push(f"/Script/ProceduralVegetationEditor.{short_name}")
+    _push(f"/Script/PCG.{short_name}")
+    return ordered
+
+
+def _try_set_node_position(subsys, pv_asset, node_obj, pos_x: float, pos_y: float) -> None:
+    pos = unreal.Vector2D(float(pos_x), float(pos_y))
+    for m_name in ("set_node_position", "set_node_pos", "move_node"):
+        fn = getattr(subsys, m_name, None)
+        if not fn:
+            continue
+        for args in (
+            (pv_asset, node_obj, pos),
+            (node_obj, pos),
+            (pv_asset, node_obj, float(pos_x), float(pos_y)),
+        ):
+            try:
+                fn(*args)
+                return
+            except Exception:
+                continue
+    for prop in ("node_position", "position", "node_pos"):
+        try:
+            node_obj.set_editor_property(prop, pos)
+            return
+        except Exception:
+            continue
+
+
+def _unwrap_node_result(res):
+    if res is None:
+        return None
+    if isinstance(res, (tuple, list)):
+        for item in res:
+            if item is not None and not isinstance(item, (bool, int, float, str)):
+                return item
+        return None
+    return res
+
+
+def _try_add_node(
+    subsys,
+    pv_asset,
+    studio_type: str,
+    uclass_name: str,
+    display_name: str,
+    pos_x: float,
+    pos_y: float,
+    token_index: dict,
+    diagnostics: list,
+):
+    pos = unreal.Vector2D(float(pos_x), float(pos_y))
+    tokens = _build_node_token_candidates(studio_type, uclass_name, display_name, token_index)
+
+    preferred_methods = [
+        "add_node_by_class_name",
+        "add_node_by_type",
+        "add_node_from_type",
+        "add_node",
+        "create_node",
+        "spawn_node",
+    ]
+    for discovered in _list_subsystem_methods(subsys):
+        low = discovered.lower()
+        if ("add_node" in low or "create_node" in low or "spawn_node" in low) and discovered not in preferred_methods:
+            preferred_methods.append(discovered)
+
+    for method_name in preferred_methods:
+        fn = getattr(subsys, method_name, None)
+        if not fn:
+            continue
+        param_count = None
+        param_names = []
+        try:
+            sig = inspect.signature(fn)
+            params = list(sig.parameters.values())
+            param_count = len(params)
+            param_names = [p.name.lower() for p in params]
+        except Exception:
+            pass
+
+        for tok in tokens:
+            candidates = []
+            # Build argument orders matching inspected signature or standard UE Python patterns
+            if param_count == 2:
+                if param_names and ("type" in param_names[0] or "class" in param_names[0] or "node" in param_names[0]) and "asset" in param_names[1]:
+                    candidates.append((tok, pv_asset))
+                else:
+                    candidates.append((pv_asset, tok))
+            elif param_count == 3:
+                candidates.append((pv_asset, tok, pos))
+                candidates.append((tok, pv_asset, pos))
+                candidates.append((pv_asset, pos, tok))
+            elif param_count == 4:
+                candidates.append((pv_asset, tok, float(pos_x), float(pos_y)))
+                candidates.append((pv_asset, tok, pos, True))
+            else:
+                candidates.extend([
+                    (pv_asset, tok, pos),
+                    (pv_asset, tok),
+                    (pv_asset, tok, float(pos_x), float(pos_y)),
+                ])
+
+            for args in candidates:
+                try:
+                    raw = fn(*args)
+                    node = _unwrap_node_result(raw)
+                    if node is not None:
+                        _try_set_node_position(subsys, pv_asset, node, pos_x, pos_y)
+                        return node
+                except Exception as exc:
+                    if len(diagnostics) < 8:
+                        diagnostics.append(f"{method_name}({type(tok).__name__}): {exc}")
+                    continue
+    return None
+
+
+def _get_settings_targets(node_obj) -> list:
+    targets = []
+    for getter in ("get_settings", "get_node_settings", "settings"):
+        try:
+            attr = getattr(node_obj, getter, None)
+            val = attr() if callable(attr) else attr
+            if val is not None and val not in targets:
+                targets.append(val)
+        except Exception:
+            pass
+    for prop in ("settings", "node_settings", "pv_settings"):
+        try:
+            val = node_obj.get_editor_property(prop)
+            if val is not None and val not in targets:
+                targets.append(val)
+        except Exception:
+            pass
+    if node_obj not in targets:
+        targets.append(node_obj)
+    return targets
+
+
+def _coerce_for_existing(existing_val, new_val):
+    if existing_val is None:
+        return new_val
+    if isinstance(existing_val, unreal.Name):
+        return unreal.Name(str(new_val))
+    if isinstance(existing_val, unreal.Text):
+        return unreal.Text(str(new_val))
+    if isinstance(existing_val, bool):
+        return bool(new_val)
+    if isinstance(existing_val, int):
+        return int(round(float(new_val)))
+    if isinstance(existing_val, float):
+        return float(new_val)
+    if isinstance(existing_val, unreal.DirectoryPath):
+        dp = unreal.DirectoryPath()
+        dp.path = str(new_val)
+        return dp
+    if isinstance(existing_val, unreal.Vector) and isinstance(new_val, dict):
+        return unreal.Vector(
+            float(new_val.get("x", 0.0)),
+            float(new_val.get("y", 0.0)),
+            float(new_val.get("z", 0.0)),
+        )
+    if isinstance(existing_val, unreal.LinearColor) and isinstance(new_val, str) and new_val.startswith("#"):
+        h = new_val.lstrip("#")
+        if len(h) == 6:
+            r, g, b = int(h[0:2], 16) / 255.0, int(h[2:4], 16) / 255.0, int(h[4:6], 16) / 255.0
+            return unreal.LinearColor(r, g, b, 1.0)
+    # Enum matching (e.g., "SkeletalMesh" -> unreal.PVExportMeshType.SKELETAL_MESH)
+    cls = type(existing_val)
+    if isinstance(existing_val, unreal.EnumBase) or (hasattr(cls, "__mro__") and "EnumBase" in str(cls.__mro__)):
+        wanted = _norm_token(new_val)
+        for member_name in dir(cls):
+            if member_name.startswith("_"):
+                continue
+            if _norm_token(member_name) == wanted:
+                return getattr(cls, member_name)
+    return new_val
+
+
+def _apply_struct_dict_recursive(obj, data_dict: dict) -> int:
+    applied = 0
+    for key, val in data_dict.items():
+        if str(key).startswith("__"):
+            continue
+        prop_candidates = [_camel_to_snake(str(key)), str(key)]
+        if str(key).startswith("b") and len(str(key)) > 1 and str(key)[1].isupper():
+            # UE Python strips leading 'b' on booleans (e.g. bCreateNaniteFoliage -> create_nanite_foliage)
+            prop_candidates.insert(0, _camel_to_snake(str(key)[1:]))
+        for prop_name in prop_candidates:
+            try:
+                existing = obj.get_editor_property(prop_name)
+            except Exception:
+                continue
+
+            if isinstance(val, dict) and not isinstance(existing, unreal.Vector):
+                # Read-modify-write nested UStruct copy
+                if _apply_struct_dict_recursive(existing, val) > 0:
+                    try:
+                        obj.set_editor_property(prop_name, existing)
+                        applied += 1
+                    except Exception:
+                        pass
+                break
+            elif isinstance(val, list):
+                # Skip complex custom lists unless matching existing array element length
+                break
+            else:
+                try:
+                    coerced = _coerce_for_existing(existing, val)
+                    obj.set_editor_property(prop_name, coerced)
+                    applied += 1
+                    break
+                except Exception:
+                    continue
+    return applied
+
+
+def _apply_node_params(node_obj, node_json: dict) -> int:
+    if not node_obj:
+        return 0
+    targets = _get_settings_targets(node_obj)
+    applied = 0
+
+    ue59_settings = node_json.get("ue59Settings")
+    if isinstance(ue59_settings, dict) and ue59_settings:
+        for t in targets:
+            applied += _apply_struct_dict_recursive(t, ue59_settings)
+
+    flat_params = node_json.get("params")
+    if isinstance(flat_params, dict) and flat_params:
+        for t in targets:
+            for key, val in flat_params.items():
+                if isinstance(val, (dict, list)) or str(key).startswith("__"):
+                    continue
+                for prop_name in (_camel_to_snake(key), key):
+                    try:
+                        existing = t.get_editor_property(prop_name)
+                        t.set_editor_property(prop_name, _coerce_for_existing(existing, val))
+                        applied += 1
+                        break
+                    except Exception:
+                        continue
+    return applied
+
+
+def _collect_pin_candidates(pin_id: str, direction: str) -> list:
+    out = []
+    for cand in PIN_CANDIDATES.get(pin_id, []):
+        if cand not in out:
+            out.append(cand)
+    default_name = "Out" if direction == "out" else "In"
+    if default_name not in out:
+        out.append(default_name)
+    if pin_id and pin_id not in out:
+        out.append(pin_id)
+    return out
+
+
+def _inspect_node_pin_names(subsys, pv_asset, node_obj, direction: str) -> list:
+    names = []
+    # Check subsystem helpers if exposed (describe_node / get_node_schema)
+    for m_name in ("get_node_pins", "describe_node", "get_node_schema"):
+        fn = getattr(subsys, m_name, None)
+        if not fn:
+            continue
+        for args in ((pv_asset, node_obj), (node_obj,)):
+            try:
+                info = fn(*args)
+                attr_list = (
+                    ["output_pins", "outputs"]
+                    if direction == "out"
+                    else ["input_pins", "inputs"]
+                )
+                for a in attr_list:
+                    pins = getattr(info, a, None)
+                    if pins:
+                        for p in pins:
+                            pname = getattr(p, "name", None) or getattr(p, "pin_name", None) or str(p)
+                            if pname and str(pname) not in names:
+                                names.append(str(pname))
+                break
+            except Exception:
+                continue
+    return names
+
+
+def _try_connect_pins(
+    subsys,
+    pv_asset,
+    from_node,
+    from_pin_id: str,
+    to_node,
+    to_pin_id: str,
+) -> bool:
+    from_cands = _collect_pin_candidates(from_pin_id, "out")
+    to_cands = _collect_pin_candidates(to_pin_id, "in")
+
+    # Prioritize live pin names discovered from UE 5.9 node schema if available
+    real_out = _inspect_node_pin_names(subsys, pv_asset, from_node, "out")
+    real_in = _inspect_node_pin_names(subsys, pv_asset, to_node, "in")
+
+    def _match_real(cands: list, real_pins: list) -> list:
+        if not real_pins:
+            return cands
+        matched = []
+        norm_real = {_norm_token(r): r for r in real_pins}
+        for c in cands:
+            nc = _norm_token(c)
+            if nc in norm_real and norm_real[nc] not in matched:
+                matched.append(norm_real[nc])
+        for c in cands:
+            if c not in matched:
+                matched.append(c)
+        return matched
+
+    from_cands = _match_real(from_cands, real_out)
+    to_cands = _match_real(to_cands, real_in)
+
+    connect_methods = []
+    for m_name in ("connect_nodes", "connect_pins", "connect_node_pins", "add_connection"):
+        if getattr(subsys, m_name, None):
+            connect_methods.append(m_name)
+    for m_name in _list_subsystem_methods(subsys):
+        if "connect" in m_name.lower() and m_name not in connect_methods:
+            connect_methods.append(m_name)
+
+    for method_name in connect_methods:
+        fn = getattr(subsys, method_name, None)
+        if not fn:
+            continue
+        for fp in from_cands:
+            for tp in to_cands:
+                for f_tok, t_tok in ((fp, tp), (unreal.Name(fp), unreal.Name(tp))):
+                    for args in (
+                        (pv_asset, from_node, f_tok, to_node, t_tok),
+                        (pv_asset, from_node, to_node, f_tok, t_tok),
+                        (from_node, f_tok, to_node, t_tok),
+                    ):
+                        try:
+                            res = fn(*args)
+                            if res is False:
+                                continue
+                            return True
+                        except Exception:
+                            continue
+        # Last-resort positional auto-connect if supported
+        for args in ((pv_asset, from_node, to_node), (from_node, to_node)):
+            try:
+                res = fn(*args)
+                if res is not False:
+                    return True
+            except Exception:
+                continue
+    return False
 
 
 def _resolve_target_asset_path(folder: str, base_name: str, policy: str):
@@ -1800,69 +2399,41 @@ def _resolve_target_asset_path(folder: str, base_name: str, policy: str):
             )
             parent = unique_pkg.rsplit("/", 1)[0]
             return parent, unique_name, f"{parent}/{unique_name}", False
-        # Replace policy: clean existing asset cleanly
         unreal.EditorAssetLibrary.delete_asset(full_path)
 
     return clean_folder, clean_name, full_path, False
 
 
-def _try_add_node(subsys, pv_asset, uclass_name: str, pos_x: float, pos_y: float):
-    pos = unreal.Vector2D(float(pos_x), float(pos_y))
-    short_name = uclass_name[1:] if uclass_name.startswith("U") else uclass_name
-    cls_obj = getattr(unreal, short_name, None)
-
-    for method_name in ("add_node_by_class_name", "add_node_by_type", "add_node"):
-        fn = getattr(subsys, method_name, None)
-        if not fn:
-            continue
-        candidates = (
-            (pv_asset, uclass_name, pos),
-            (pv_asset, short_name, pos),
-            (pv_asset, uclass_name),
-            (pv_asset, short_name),
-        )
-        if cls_obj is not None:
-            candidates = (
-                (pv_asset, cls_obj, pos),
-                (pv_asset, cls_obj),
-            ) + candidates
-        for args in candidates:
-            try:
-                node = fn(*args)
-                if node is not None:
-                    return node
-            except Exception:
-                continue
-    return None
-
-
-def _apply_node_params(node_obj, params: dict) -> None:
-    if not node_obj or not isinstance(params, dict):
+def _configure_wind_asset(wind_asset, nanite_wind: dict) -> None:
+    if not wind_asset:
         return
-    for key, val in params.items():
-        if isinstance(val, (dict, list)):
-            continue
-        snake = _camel_to_snake(key)
-        for prop_name in (snake, key):
+    wind_dict = {
+        "windSpeed": nanite_wind.get("windSpeed", 1.0),
+        "windStrength": nanite_wind.get("windStrength", 0.4),
+        "windDirectionDeg": nanite_wind.get("windDirectionDeg", 35.0),
+    }
+    _apply_struct_dict_recursive(wind_asset, wind_dict)
+
+
+def _bind_wind_to_export_node(export_node, wind_asset) -> None:
+    if not export_node or not wind_asset:
+        return
+    for target in _get_settings_targets(export_node):
+        for struct_prop in ("export_settings", "ExportSettings"):
             try:
-                node_obj.set_editor_property(prop_name, val)
-                break
+                es = target.get_editor_property(struct_prop)
+                for wind_prop in ("wind_settings", "WindSettings"):
+                    try:
+                        es.set_editor_property(wind_prop, wind_asset)
+                        target.set_editor_property(struct_prop, es)
+                        return
+                    except Exception:
+                        continue
             except Exception:
                 continue
-
-
-def _try_connect_pins(subsys, pv_asset, from_node, from_pin: str, to_node, to_pin: str) -> None:
-    for method_name in ("connect_nodes", "connect_pins"):
-        fn = getattr(subsys, method_name, None)
-        if not fn:
-            continue
-        for args in (
-            (pv_asset, from_node, from_pin, to_node, to_pin),
-            (pv_asset, from_node, to_node, from_pin, to_pin),
-            (pv_asset, from_node, to_node),
-        ):
+        for wind_prop in ("wind_settings", "WindSettings"):
             try:
-                fn(*args)
+                target.set_editor_property(wind_prop, wind_asset)
                 return
             except Exception:
                 continue
@@ -1910,45 +2481,91 @@ def import_pve_to_ue59(
             raise RuntimeError(f"Failed creating UProceduralVegetation asset at '{full_asset_path}'.")
         created_paths.append(full_asset_path)
 
+        raw_node_types, token_index = _extract_registered_node_tokens(subsys)
+        diagnostics = []
+        failed_nodes = []
         graph = data.get("graph") or {}
         spawned_nodes = {}
+        export_nodes = []
+
         for node in graph.get("nodes", []):
+            if not node.get("enabled", True):
+                continue
             nid = node.get("id", "")
             ntype = node.get("type", "")
-            uclass_name = STUDIO_TO_UNREAL_CLASS.get(ntype, "UPVSettings")
+            uclass_name = node.get("unrealClass") or STUDIO_TO_UNREAL_CLASS.get(ntype, "UPVSettings")
+            display_name = node.get("title", ntype)
             pos = node.get("position") or {}
             created_node = _try_add_node(
-                subsys, native_pve, uclass_name, pos.get("x", 0.0), pos.get("y", 0.0)
+                subsys,
+                native_pve,
+                ntype,
+                uclass_name,
+                display_name,
+                pos.get("x", 0.0),
+                pos.get("y", 0.0),
+                token_index,
+                diagnostics,
             )
-            if created_node is not None:
-                _apply_node_params(created_node, node.get("params") or {})
-                spawned_nodes[nid] = created_node
+            if created_node is None:
+                failed_nodes.append(f"{nid} ({ntype} -> {uclass_name})")
+                continue
 
+            _apply_node_params(created_node, node)
+            spawned_nodes[nid] = created_node
+            if ntype == "export":
+                export_nodes.append(created_node)
+
+        if not spawned_nodes or failed_nodes:
+            methods_preview = ", ".join(_list_subsystem_methods(subsys)[:20])
+            tokens_preview = ", ".join(str(x) for x in raw_node_types[:12])
+            diag_preview = " | ".join(diagnostics[:3])
+            raise RuntimeError(
+                f"Failed to spawn native UE 5.9 PVE nodes ({len(failed_nodes)} failed: {', '.join(failed_nodes[:6])}). "
+                f"Rolled back empty asset safely. "
+                f"Subsystem methods: [{methods_preview}]. "
+                f"Registered tokens sample: [{tokens_preview}]. "
+                f"Diagnostics: {diag_preview or 'None'}"
+            )
+
+        connected_count = 0
+        unwired = []
         for conn in graph.get("connections", []):
             f_node = spawned_nodes.get(conn.get("fromNodeId", ""))
             t_node = spawned_nodes.get(conn.get("toNodeId", ""))
             if f_node is not None and t_node is not None:
-                _try_connect_pins(
+                if _try_connect_pins(
                     subsys,
                     native_pve,
                     f_node,
                     conn.get("fromPinId", ""),
                     t_node,
                     conn.get("toPinId", ""),
-                )
+                ):
+                    connected_count += 1
+                else:
+                    unwired.append(
+                        f"{conn.get('fromNodeId')}.{conn.get('fromPinId')} -> {conn.get('toNodeId')}.{conn.get('toPinId')}"
+                    )
 
-        # Configure Dynamic Wind UPVWindSettings asset if exposed
+        # Configure & bind Dynamic Wind UPVWindSettings asset when Dynamic Wind is enabled
         wind_cls = getattr(unreal, "PVWindSettings", None)
         if nanite_wind.get("dynamicWindEnabled", True) and wind_cls is not None:
             wind_name = f"{target_name}_WindSettings"
             wind_path = f"{target_folder}/{wind_name}"
             if policy == "Replace" and unreal.EditorAssetLibrary.does_asset_exist(wind_path):
                 unreal.EditorAssetLibrary.delete_asset(wind_path)
-            if not unreal.EditorAssetLibrary.does_asset_exist(wind_path):
-                wind_asset = asset_tools.create_asset(wind_name, target_folder, wind_cls, None)
-                if wind_asset is not None:
-                    created_paths.append(wind_path)
-                    unreal.EditorAssetLibrary.save_loaded_asset(wind_asset)
+            wind_asset = (
+                unreal.EditorAssetLibrary.load_asset(wind_path)
+                if unreal.EditorAssetLibrary.does_asset_exist(wind_path)
+                else asset_tools.create_asset(wind_name, target_folder, wind_cls, None)
+            )
+            if wind_asset is not None:
+                _configure_wind_asset(wind_asset, nanite_wind)
+                created_paths.append(wind_path)
+                unreal.EditorAssetLibrary.save_loaded_asset(wind_asset)
+                for exp_node in export_nodes:
+                    _bind_wind_to_export_node(exp_node, wind_asset)
 
         unreal.EditorAssetLibrary.set_metadata_tag(
             native_pve, "PVEStudioGraphJson", json.dumps(graph)
@@ -1964,8 +2581,10 @@ def import_pve_to_ue59(
 
         unreal.log(
             f"[PVE Studio 5.9] Imported '{species_name}' -> {native_pve.get_path_name()} "
-            f"(Exact: {summary['exactCount']}, Approx: {summary['approxCount']}, Nodes Built: {len(spawned_nodes)})"
+            f"(Exact UE 5.9 Nodes: {len(spawned_nodes)}/{summary['exactCount']}, Connections: {connected_count})"
         )
+        if unwired:
+            unreal.log_warning(f"[PVE Studio 5.9] Unresolved pin wires ({len(unwired)}): {', '.join(unwired[:6])}")
         return native_pve
     except Exception:
         for p in reversed(created_paths):
@@ -1991,15 +2610,26 @@ def export_ue59_pve_to_file(asset_object_path: str, output_pve_path: str) -> Non
         if subsys and hasattr(subsys, "get_graph_nodes"):
             try:
                 for n in subsys.get_graph_nodes(asset):
+                    targets = _get_settings_targets(n)
+                    settings_obj = targets[0] if targets else n
+                    cls_name = settings_obj.get_class().get_name()
+                    studio_type = UNREAL_TO_STUDIO_CLASS.get(cls_name, "grower")
+                    pos = {"x": 0, "y": 0}
+                    try:
+                        p = n.get_editor_property("node_position")
+                        pos = {"x": float(p.x), "y": float(p.y)}
+                    except Exception:
+                        pass
                     nodes.append(
                         {
                             "id": n.get_name(),
-                            "type": "grower",
-                            "title": n.get_class().get_name(),
+                            "type": studio_type,
+                            "unrealClass": STUDIO_TO_UNREAL_CLASS.get(studio_type, f"U{cls_name}"),
+                            "title": cls_name,
                             "subtitle": "UE 5.9 Exported Node",
                             "category": "Growth",
                             "enabled": True,
-                            "position": {"x": 0, "y": 0},
+                            "position": pos,
                             "params": {},
                             "inputs": [],
                             "outputs": [],
@@ -2088,17 +2718,27 @@ def menu_verify_environment() -> None:
     subsys, pv_cls = _resolve_pv_subsystem()
     wind_cls = getattr(unreal, "PVWindSettings", None)
     node_count = "N/A"
-    if subsys and hasattr(subsys, "list_node_types"):
-        try:
-            node_count = str(len(subsys.list_node_types()))
-        except Exception:
-            pass
+    methods_info = "N/A"
+    tokens_sample = "N/A"
+    if subsys:
+        methods = _list_subsystem_methods(subsys)
+        pve_methods = [
+            m for m in methods
+            if any(k in m.lower() for k in ("node", "pin", "connect", "graph", "export", "list", "describe", "schema"))
+        ]
+        methods_info = ", ".join(pve_methods[:16]) or "None"
+        raw_tokens, _ = _extract_registered_node_tokens(subsys)
+        if raw_tokens:
+            node_count = str(len(raw_tokens))
+            tokens_sample = ", ".join(str(t) for t in raw_tokens[:8])
     msg = (
         f"UE Version: {unreal.SystemLibrary.get_engine_version()}\\n"
         f"ProceduralVegetation Class: {'OK' if pv_cls else 'MISSING (Enable ProceduralVegetationEditor)'}\\n"
         f"ProceduralVegetationEditorSubsystem: {'OK' if subsys else 'MISSING'}\\n"
         f"PVWindSettings (Dynamic Wind): {'OK' if wind_cls else 'Not Exposed'}\\n"
-        f"Registered UE 5.9 PVE Node Types: {node_count}"
+        f"Registered UE 5.9 PVE Node Types: {node_count}\\n"
+        f"Sample Node Tokens: {tokens_sample}\\n"
+        f"Subsystem Graph APIs: {methods_info}"
     )
     unreal.EditorDialog.show_message(
         "PVE Studio UE 5.9.0 Environment Check",
@@ -2202,7 +2842,7 @@ if __name__ == "__main__":
 ## Capabilities (UE 5.9.0)
 - **Zero-Compile Startup Hook (\`Content/Python/init_unreal.py\`)**: Automatically registers menus on Unreal Editor launch without any C++ \`.dll\`.
 - **Native Editable \`UProceduralVegetation\` Creation**: Uses \`UProceduralVegetationEditorSubsystem\` to construct editable UE 5.9 PVE graphs, parameters, pins, and Dynamic Wind (\`UPVWindSettings\`).
-- **Pre-Import Mapping Report & Fail-Closed Rollback**: Validates JSON schema, UE5 Z-up coordinates, non-negative bone radii, and blocks deprecated 5.7 stubs before touching Content Browser packages — never silently falling back to a baked StaticMesh.
+- **Pre-Import Mapping Report & Fail-Closed Rollback**: Validates JSON schema, UE5 Z-up coordinates, non-negative bone radii, and DebugOnly blockers before touching Content Browser packages — automatically rolling back if any node fails to spawn, never silently saving an empty asset or baked StaticMesh.
 - **Optional C++ Source Reference**: Optional C++ \`UFactory\` source files are stored under \`OptionalCppSource/\` cleanly out of the active plugin build so Unreal never demands Windows SDK \`10.0.22621.0\` or Visual Studio 2022.
 `;
 
